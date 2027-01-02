@@ -5,7 +5,7 @@
 
 import { useMemo } from "react";
 import { usePlayer } from "../player/PlayerContext";
-import { jumpToBookmark } from "../player/bookmarkActions";
+import { jumpToBookmark, sayBookmarkFailed } from "../player/bookmarkActions";
 import { useBookmarksStore } from "../store/bookmarks";
 import { useReaderStore } from "../store/reader";
 import { bookmarksToMarkdown, notesFileName, sentenceOrder, sortByPosition } from "../lib/bookmarks";
@@ -83,10 +83,10 @@ export function BookmarksMenu() {
                     setOpen(false);
                   }}
                 >
-                  <span className="bookmark-row-quote">{b.quote}</span>
-                  {b.note && <span className="bookmark-row-note">{b.note}</span>}
+                  <span className="bookmark-row-quote" dir="auto">{b.quote}</span>
+                  {b.note && <span className="bookmark-row-note" dir="auto">{b.note}</span>}
                   <span className="bookmark-row-meta">
-                    {b.lost ? "Can't find this passage" : (b.chapter_title ?? "")}
+                    {b.lost ? "Can't find this passage" : <bdi>{b.chapter_title ?? ""}</bdi>}
                     {b.lost || b.chapter_title ? " · " : ""}
                     {formatDate(b.created_at)}
                   </span>
@@ -105,7 +105,7 @@ export function BookmarksMenu() {
                   <Button variant="ghost" size="sm"
                     aria-label="Delete bookmark"
                     title="Delete bookmark"
-                    onClick={() => void useBookmarksStore.getState().remove(b.id).catch(() => {})}
+                    onClick={() => void useBookmarksStore.getState().remove(b.id).catch(() => sayBookmarkFailed("remove"))}
                   >
                     Delete
                   </Button>

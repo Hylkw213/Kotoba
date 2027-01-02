@@ -586,6 +586,16 @@ export function Library({
     );
   }
 
+  /** Does what a card's menu asks, and says so when that fails: as the app's
+   * own notice, so it replaces one about a bookmark or the speed. */
+  async function orSay(action: () => Promise<unknown>, failed: string | ((err: unknown) => string)): Promise<void> {
+    try {
+      await action();
+    } catch (err) {
+      setNotice(typeof failed === "string" ? failed : failed(err));
+    }
+  }
+
   const LARGE_PREPARE = 20;
   async function runPrepare(): Promise<void> {
     const ids = toPrepare.map((d) => d.id);
@@ -727,8 +737,10 @@ export function Library({
   // `documents` array reference so an unrelated store update (e.g. a
   // settings PATCH touching one doc) doesn't re-issue a request for every
   // other document too -- one request per doc per meaningful change.
-  const readyDocsKey = documents
-    .filter((d) => d.status === "ready")
+  // Also the books prepared whole that `filter` leaves out: the Prepared
+  // filter only lets a book through once its coverage is known.
+  const readyDocsKey = allDocuments
+    .filter((d) => d.status === "ready" && (d.audio_mode === "full" || !filter || filter(d)))
     .map((d) => d.id)
     .join(",");
   useEffect(() => {
@@ -1001,7 +1013,7 @@ export function Library({
                     title="Clear the Prepared mark (the audio is kept)"
                     onClick={() => {
                       setOpenMenuCard(null);
-                      void dequeueGeneration(doc.id);
+                      void orSay(() => dequeueGeneration(doc.id), `Couldn't remove “${doc.title}” from Prepared. Try again.`);
                     }}
                     icon={<IconClose />}
                   >
@@ -1016,7 +1028,7 @@ export function Library({
                       onClick={() => {
                         setOpenMenuCard(null);
                         if (hasPrepareChoice || canPrepareRest(doc)) setPreparingDocId(doc.id);
-                        else void enqueueGeneration(doc.id);
+                        else void orSay(() => enqueueGeneration(doc.id), `Couldn't add “${doc.title}” to the queue. Try again.`);
                       }}
                       icon={<IconPlayMini />}
                     >
@@ -1028,7 +1040,7 @@ export function Library({
                       title="Remove this book from the queue (audio prepared so far is kept)"
                       onClick={() => {
                         setOpenMenuCard(null);
-                        void dequeueGeneration(doc.id);
+                        void orSay(() => dequeueGeneration(doc.id), `Couldn't remove “${doc.title}” from the queue. Try again.`);
                       }}
                       icon={<IconStopMini />}
                     >
@@ -1041,7 +1053,7 @@ export function Library({
                         title="Move this book to the front of the queue"
                         onClick={() => {
                           setOpenMenuCard(null);
-                          void enqueueGeneration(doc.id, 0);
+                          void orSay(() => enqueueGeneration(doc.id, 0), `Couldn't move “${doc.title}” in the queue. Try again.`);
                         }}
                         icon={<IconMoveUp />}
                       >
@@ -1052,7 +1064,7 @@ export function Library({
                         title="Remove this book from the queue (audio prepared so far is kept)"
                         onClick={() => {
                           setOpenMenuCard(null);
-                          void dequeueGeneration(doc.id);
+                          void orSay(() => dequeueGeneration(doc.id), `Couldn't remove “${doc.title}” from the queue. Try again.`);
                         }}
                         icon={<IconClose />}
                       >
@@ -1110,7 +1122,10 @@ export function Library({
                       title="The book, its translation and your words are kept"
                       onClick={() => {
                         setOpenMenuCard(null);
-                        void updateDocumentSettingsById(doc.id, { learning: false });
+                        void orSay(
+                          () => updateDocumentSettingsById(doc.id, { learning: false }),
+                          `Couldn't remove “${doc.title}” from Languages. Try again.`,
+                        );
                       }}
                       icon={<IconUndo />}
                     >
@@ -1179,7 +1194,13 @@ export function Library({
                         "Re-run text extraction? Chapters and text will be rebuilt; audio for unchanged text is kept.",
                       )
                     ) {
-                      void reextractDocument(doc.id);
+                      void orSay(
+                        () => reextractDocument(doc.id),
+                        (err) =>
+                          err instanceof api.ApiError && err.status === 404
+                            ? `Kotoba no longer has the file of “${doc.title}”, so it can't extract its text again.`
+                            : `Couldn't extract the text of “${doc.title}” again. Try again.`,
+                      );
                     }
                   }}
                   icon={<IconRefresh />}
@@ -1194,7 +1215,10 @@ export function Library({
                     data-action="finished"
                     onClick={() => {
                       setOpenMenuCard(null);
-                      void updateDocumentSettingsById(doc.id, { finished: !isFinished(doc) });
+                      void orSay(
+                        () => updateDocumentSettingsById(doc.id, { finished: !isFinished(doc) }),
+                        `Couldn't mark “${doc.title}” as ${isFinished(doc) ? "unfinished" : "finished"}. Try again.`,
+                      );
                     }}
                     icon={isFinished(doc) ? <IconUndo /> : <IconCheck />}
                   >
@@ -1230,7 +1254,7 @@ export function Library({
           </div>
           )}
           <div className="library-item-info">
-            <span className="library-item-title">{doc.title}</span>
+            <span className="library-item-title" dir="auto">{doc.title}</span>
             {seriesLabel(doc) && <span className="library-item-series">{seriesLabel(doc)}</span>}
             {cardMeta(doc, prepared, doc.id === currentDocId, recordings[doc.id])}
             {note?.(doc).lines.map((line, i) => (

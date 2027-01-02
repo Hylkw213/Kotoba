@@ -19,6 +19,7 @@ import '../state/export_tracker.dart';
 import '../storage/download.dart';
 import '../widgets/confirm_stop.dart';
 import '../widgets/connection_banner.dart';
+import '../widgets/error_state.dart';
 import '../widgets/export_error.dart';
 import '../ui/ui.dart';
 import '../state/home_tab.dart';
@@ -213,56 +214,24 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                       paused.length ==
                   0 &&
               entries.isEmpty) {
-            final cs = Theme.of(context).colorScheme;
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(Space.s10),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.download_for_offline_outlined,
-                      size: 32,
-                      color: cs.onSurfaceVariant,
-                    ),
-                    const SizedBox(height: Space.s7),
-                    Text(
-                      deps.app.isPaired
-                          ? 'Nothing on this phone yet'
-                          : 'No downloads',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: Space.s4),
-                    Text(
-                      deps.app.isPaired
-                          ? "To get books from your computer, tap its name "
-                                'at the top of the Library. What you get '
-                                'shows here until it is on this phone.'
-                          : 'This is for audio that Kotoba makes on a paired '
-                                'computer. The books you add on this phone '
-                                'are in the Library.',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: Space.s9),
-                    if (deps.app.isConnected)
-                      FilledButton(
-                        key: const Key('get-from-computer'),
-                        onPressed: () => openComputerBooks(context),
-                        child: const Text('Get books from your computer'),
-                      )
-                    else
-                      FilledButton(
-                        key: const Key('go-to-library'),
-                        onPressed: () => homeTab.value = kLibraryTab,
-                        child: const Text('Go to Library'),
-                      ),
-                  ],
-                ),
-              ),
+            return ErrorState(
+              icon: Icons.download_for_offline_outlined,
+              title: deps.app.isPaired
+                  ? 'Nothing on this phone yet'
+                  : 'No downloads',
+              message: deps.app.isPaired
+                  ? "To get books from your computer, tap its name "
+                        'at the top of the Library. What you get '
+                        'shows here until it is on this phone.'
+                  : 'This is for audio that Kotoba makes on a paired '
+                        'computer. The books you add on this phone '
+                        'are in the Library.',
+              actionLabel: connected
+                  ? 'Get books from your computer'
+                  : 'Go to Library',
+              onAction: connected
+                  ? () => openComputerBooks(context)
+                  : () => homeTab.value = kLibraryTab,
             );
           }
           // Like the desktop's Queue: what the computer is making right now
@@ -1147,7 +1116,7 @@ class _BookTile extends StatelessWidget {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                [entry.title, ?entry.chapters].join(', '),
+                [ownDirection(entry.title), ?entry.chapters].join(', '),
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(ctx).textTheme.titleSmall,

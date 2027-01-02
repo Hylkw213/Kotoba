@@ -204,6 +204,7 @@ class DocSummary {
     totalWords: totalWords,
     speed: speed,
     language: language,
+    learning: learning,
     audioMode: audioMode,
     preparedAt: preparedAt,
     textVersion: textVersion,
@@ -613,6 +614,7 @@ class ExportItem {
     this.filePresent = true,
     this.chapterIds,
     this.chapters,
+    this.outdated = false,
   });
   final String jobId;
 
@@ -642,6 +644,10 @@ class ExportItem {
   final List<String>? chapterIds;
   final String? chapters;
 
+  /// The book reads something else by now (its text, title, language, voice,
+  /// or what is skipped). Older desktops don't say.
+  final bool outdated;
+
   /// Progress as a 0-1 fraction (the api sends 0-100).
   double get fraction => progressToFraction(progress);
 
@@ -668,6 +674,7 @@ class ExportItem {
     filePresent: j['file_present'] as bool? ?? true,
     chapterIds: (j['chapter_ids'] as List?)?.cast<String>(),
     chapters: j['chapters_label'] as String?,
+    outdated: j['outdated'] as bool? ?? false,
     stage: (j['progress_snapshot'] is Map)
         ? (j['progress_snapshot'] as Map)['stage'] as String?
         : null,

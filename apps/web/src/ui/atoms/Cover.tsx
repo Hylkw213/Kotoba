@@ -63,7 +63,7 @@ export function Cover({
         />
       ) : (
         <span className="ui-cover-blank" aria-hidden="true">
-          {title && <span className="ui-cover-title">{title}</span>}
+          {title && <span className="ui-cover-title" dir="auto">{title}</span>}
           {mark && <span className="ui-cover-mark">{mark}</span>}
         </span>
       )}

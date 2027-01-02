@@ -15,7 +15,9 @@ reportlab = pytest.importorskip("reportlab")
 from reportlab.lib.pagesizes import A4  # noqa: E402
 from reportlab.pdfgen import canvas as rl_canvas  # noqa: E402
 
-from textpipe import pdf_heuristic  # noqa: E402
+from textpipe import ocr, pdf_heuristic  # noqa: E402
+from textpipe.layout import classify  # noqa: E402
+from textpipe.structure import detect_chapters  # noqa: E402
 
 W, H = A4
 BODY = (
@@ -582,6 +584,21 @@ def test_unmapped_glyphs_are_not_text(tmp_path):
     raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, content, fonts), use_ocr=False)
     texts = [t for _, t in _kinds(raw)]
     assert texts == ["A short line of ordinary prose."], texts
+
+
+def test_a_short_page_in_an_unmapped_font_is_still_ocred(tmp_path):
+    """The numbers of the glyphs can look like letters: "Summa" was "6XPPD"."""
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type0 /BaseFont /Foo /Encoding /Identity-H /DescendantFonts [6 0 R] >>",
+        b"X1": b"<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Foo /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 7 0 R /CIDToGIDMap /Identity >>",
+        b"X2": b"<< /Type /FontDescriptor /FontName /Foo /Flags 4 /FontBBox [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>",
+    }
+    for text, scanned in ((b"/F1 11 Tf 72 700 Td <00360058005000500044> Tj", [0]), (b"/F2 11 Tf 72 700 Td (Summa) Tj", [])):
+        path = _raw_pdf(
+            tmp_path, b"BT " + text + b" ET",
+            fonts | {b"F2": b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"},
+        )
+        assert ocr.detect_scanned_pages_pdf(path) == scanned
 
 
 def test_bold_weight_on_every_body_font_is_not_a_heading_signal(tmp_path):
@@ -1296,6 +1313,26 @@ def test_vertical_text_in_a_font_without_glyphs_is_not_treated_as_a_scan(tmp_pat
     assert not raw.pages[0].full_ocred
 
 
+def test_a_code_beyond_unicode_is_left_out(tmp_path):
+    """Without a table to Unicode, pdfium hands back the code itself: here
+    0xE0E0E0, of a font that is written in UTF-8. The import failed on it."""
+    cmap = (
+        b"/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /Utf8 def "
+        b"2 begincodespacerange <00> <7F> <E08080> <EFBFBF> endcodespacerange "
+        b"1 begincidrange <20> <7E> 1 endcidrange endcmap end end"
+    )
+    fonts = {
+        b"F1": b"<< /Type /Font /Subtype /Type0 /BaseFont /Helvetica /Encoding 6 0 R /DescendantFonts [<< "
+        b"/Type /Font /Subtype /CIDFontType2 /BaseFont /Helvetica /DW 600 "
+        b"/CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>] >>",
+        b"X1": b"<< /Type /CMap /CMapName /Utf8 /Length %d >>\nstream\n%s\nendstream" % (len(cmap), cmap),
+    }
+    text = BODY.encode().hex()
+    ops = f"BT /F1 10 Tf 50 700 Td <E0E0E0{text[:120]}E0E0E0> Tj ET".encode()
+    raw = pdf_heuristic.extract_document(_raw_pdf(tmp_path, ops, fonts), use_ocr=False)
+    assert _spoken(raw) == BODY[:60].strip()
+
+
 def test_full_width_prose_between_full_width_tables_is_read(tmp_path):
     """Full-text-width tables and boxes above and below a paragraph that
     is exactly as wide as they are: the paragraph is not wider than the
@@ -1532,3 +1569,168 @@ def test_horizontal_japanese_is_not_taken_for_vertical(tmp_path):
             c.drawString(60, H - 80 - 20 * (k // 30), _TATE[k : k + 30])
 
     assert _tate_text(pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)) == _TATE
+
+
+@pytest.mark.parametrize("top", [H - 50, H - 100])  # at the page's edge, and a little below it
+@pytest.mark.parametrize("names", [["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"], ["I", "II", "III", "IV"]])
+def test_short_chapters_keep_their_numbered_headings(tmp_path, names, top):
+    """A heading on top of (nearly) every page that differs only in its
+    number was taken for a running head."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 9)
+        c.drawString(300, 20, str(i + 1))
+        c.setFont("Helvetica-Bold", 20)
+        c.drawString(72, top, names[i])
+        _paragraph(c, 72, top - 40, n=8)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=4), use_ocr=False)
+    classify(raw)
+    assert [s.title for s in detect_chapters(raw)] == names
+
+
+@pytest.mark.parametrize("heads", [["Chapter 1", "Chapter 2", "Chapter 3", "Chapter 4"], ["I", "II", "III", "IV"]])
+def test_a_small_running_head_with_the_chapters_name_leaves_its_heading(tmp_path, heads):
+    """Many books print "Chapter 1" small over the chapter's other pages."""
+
+    def draw(c, i):
+        opens = i % 3 == 0
+        c.setFont("Helvetica-Bold" if opens else "Helvetica-Oblique", 20 if opens else 9)
+        c.drawString(72, H - 50, heads[i // 3])
+        _paragraph(c, 72, H - 100, n=8)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=12), use_ocr=False)
+    classify(raw)
+    assert [s.title for s in detect_chapters(raw)] == heads
+    assert sum(b.role == "speak" for page in raw.pages for b in page.boxes) == 4 + 12
+
+
+@pytest.mark.parametrize("top", [H - 50, H - 250])
+def test_chapters_that_are_only_a_number_are_kept(tmp_path, top):
+    """A big "1" was taken for the page's number, also halfway down."""
+
+    def draw(c, i):
+        c.setFont("Helvetica", 9)
+        c.drawString(300, 20, str(i + 1))
+        if i % 2 == 0:
+            c.setFont("Helvetica-Bold", 24)
+            c.drawString(72, top, str(i // 2 + 1))
+        _paragraph(c, 72, top - 50, n=8)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=8), use_ocr=False)
+    classify(raw)
+    assert [s.title for s in detect_chapters(raw)] == ["1", "2", "3", "4"]
+
+
+def test_a_chapters_number_below_the_word_is_kept(tmp_path):
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 24)
+        c.drawString(72, H - 200, "Chapter")
+        c.drawString(100, H - 228, str(i + 1))
+        _paragraph(c, 72, H - 300, n=8)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=3), use_ocr=False)
+    classify(raw)
+    assert [s.title for s in detect_chapters(raw)] == ["Chapter 1", "Chapter 2", "Chapter 3"]
+
+
+def test_a_big_number_within_the_text_is_not_a_chapter(tmp_path):
+    def draw(c, i):
+        _paragraph(c, 72, H - 72, n=14)
+        if i == 1:
+            c.setFont("Helvetica-Bold", 28)
+            c.drawCentredString(300, H - 400, "42")
+            c.setFont("Helvetica", 11)
+            c.drawCentredString(300, H - 440, "countries took part.")
+        _paragraph(c, 72, H - 480, n=14)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=3), use_ocr=False)
+    classify(raw)
+    assert detect_chapters(raw) == []
+    assert "42 countries took part." in _spoken(raw, page=1)
+
+
+def test_a_big_number_beside_something_is_not_a_chapter(tmp_path):
+    def draw(c, i):
+        for n in range(3):
+            c.setFont("Helvetica-Bold", 24)
+            c.drawString(72, H - 200 - 90 * n, str(n + 1))
+            _paragraph(c, 200, H - 190 - 90 * n, n=3)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=3), use_ocr=False)
+    classify(raw)
+    assert detect_chapters(raw) == []
+
+
+@pytest.mark.parametrize("head", ["Section {n}", "Day {n}", "Monday {d} March 1915"])
+def test_other_numbered_headings_at_the_top_are_kept(tmp_path, head):
+    def draw(c, i):
+        c.setFont("Helvetica-Bold", 15)
+        c.drawString(72, H - 50, head.format(n=i + 1, d=7 * i + 7))
+        _paragraph(c, 72, H - 100, n=8, size=11)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=4), use_ocr=False)
+    classify(raw)
+    assert [s.title for s in detect_chapters(raw)] == [head.format(n=i + 1, d=7 * i + 7) for i in range(4)]
+
+
+@pytest.mark.parametrize(("head", "size"), [("The Long Road {n}", 12), ("The Long Road {n}", 14), ("Chapter {c}    {n}", 14), ("Chapter {c}", 12), ("{n}", 20), ("Page {n}", 20)])
+def test_running_heads_with_a_number_are_still_left_out(tmp_path, head, size):
+    def draw(c, i):
+        c.setFont("Helvetica", size)
+        c.drawString(72, H - 50, head.format(n=i + 1, c=i // 3 + 1))
+        _paragraph(c, 72, H - 100, n=8)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw, pages=6), use_ocr=False)
+    classify(raw)
+    assert {b.role for page in raw.pages for b in page.boxes[:1]} == {"drop"}
+
+
+def test_letters_set_apart_are_words_all_the_same(tmp_path):
+    """Letter-spaced text (CSS "letter-spacing"): pdfium put a space in some of
+    the gaps within a word too ("The qui c k br own")."""
+    line = "The quick brown fox jumps over the lazy dog while it sleeps"
+
+    def draw(c, i):
+        for n in range(4):
+            t = c.beginText()
+            t.setFont("Helvetica", 12)
+            x = 60.0
+            for letter in line:  # as Chrome draws it
+                t.setTextOrigin(x, 700 - 16 * n)
+                t.textOut(letter)
+                x += c.stringWidth(letter, "Helvetica", 12) + 1.5
+            c.drawText(t)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert _spoken(raw) == " ".join([line] * 4)
+
+
+def test_an_ordinary_line_of_wide_letters_keeps_its_spaces(tmp_path):
+    """In some sans-serif type most letters are as far apart as letters that
+    are set apart, and a slanted or round one comes close to the next word."""
+    line = "a list of what he wanted if we ask"
+
+    def draw(c, i):
+        for n in range(4):
+            t = c.beginText()
+            t.setFont("Helvetica", 12)
+            x = 60.0
+            for letter in line:
+                t.setTextOrigin(x, 700 - 16 * n)
+                t.textOut(letter)
+                x += 1.5 if letter == " " else c.stringWidth(letter, "Helvetica", 12) + 0.8
+            c.drawText(t)
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert _spoken(raw) == " ".join([line] * 4)
+
+
+def test_a_row_of_single_letters_stays_one(tmp_path):
+    def draw(c, i):
+        _paragraph(c, 60, 700)
+        c.setFont("Helvetica", 12)
+        c.drawString(60, 500, "The letters are a b c d e f g h i k l m n o p and q.")
+
+    raw = pdf_heuristic.extract_document(_pdf(tmp_path, draw), use_ocr=False)
+    assert "are a b c d e f g h i k l m n o p and q." in _spoken(raw)

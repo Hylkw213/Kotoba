@@ -48,7 +48,7 @@
 
 .skippable-label {
   display: inline-block;
-  margin-right: var(--space-4);
+  margin-inline-end: var(--space-4);
   padding: 1px var(--space-4);
   border-radius: var(--radius-full);
   background: var(--bg-raised);
@@ -61,14 +61,14 @@
 }
 
 .reader-block.list-item {
-  padding-left: calc(1.2rem * var(--reader-scale, 1));
+  padding-inline-start: calc(1.2rem * var(--reader-scale, 1));
   position: relative;
 }
 
 .reader-block.list-item::before {
   content: "\2013";
   position: absolute;
-  left: 0;
+  inset-inline-start: 0;
 }
 
 .sentence {

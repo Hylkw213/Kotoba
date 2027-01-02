@@ -207,6 +207,20 @@ describe("M10.3: a pure speed change sets playbackRate without rebuilding the Pr
     expect(destroySpy.mock.calls.length).toBe(destroyCallsBefore); // Prefetcher untouched
   });
 
+  it("says so when the speed can't be saved", async () => {
+    await act(async () => {
+      await useReaderStore.getState().openDocument(fx.doc.id);
+    });
+    const updateSettings = vi.fn().mockRejectedValue(new Error("gone"));
+    const original = useReaderStore.getState().updateSettings;
+    useReaderStore.setState({ updateSettings, notice: null });
+    await act(async () => {
+      await playerApi!.setSpeed(1.5);
+    });
+    expect(useReaderStore.getState().notice).toBe("Couldn't change the speed. Try again.");
+    useReaderStore.setState({ updateSettings: original, notice: null });
+  });
+
   it("a genuine engine/voice switch reloads the chunk, to continue at the spoken sentence", async () => {
     await act(async () => {
       await useReaderStore.getState().openDocument(fx.doc.id);

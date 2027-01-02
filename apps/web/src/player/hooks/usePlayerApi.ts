@@ -9,7 +9,7 @@ import { isReadable } from "../../lib/readable";
 import { useReaderStore } from "../../store/reader";
 import type { PlayerApi } from "../PlayerContext";
 import { browseChapter, recenter } from "../chapterSync";
-import { chapterNav, pause, play, readTo, saySlowly, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
+import { changeSpeed, chapterNav, pause, play, readTo, saySlowly, seekRelativeSentence, seekToSentence, skipByInterval, toggle } from "../playerActions";
 import { getSkipState, type PlayerRuntime } from "../playerRuntime";
 import { isBlockSkipped } from "../textIndex";
 import { toggleBookmarkAtCurrentSpot } from "../bookmarkActions";
@@ -34,7 +34,7 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
     browseChapter: (id, opts) => browseChapter(rt, id, opts),
     recenter: () => recenter(rt),
     readTo: (id, end) => readTo(rt, id, end),
-    setSpeed: (speed) => useReaderStore.getState().updateSettings({ speed }),
+    setSpeed: changeSpeed,
     setEngineVoice: (engineId, voiceId, fromChunkId) =>
       useReaderStore.getState().updateSettings({
         engine_id: engineId,
@@ -49,13 +49,20 @@ function createPlayerMethods(rt: PlayerRuntime): PlayerMethods {
       ensurePrefetcherForSettings(rt, doc);
       refreshChunkDurations(doc, rt);
     },
-    retryFailed: () => rt.prefetcher?.retryFailed(),
+    retryFailed: async () => {
+      const doc = useReaderStore.getState().currentDoc;
+      // A part the api gave up on stays that way until it is told to try again.
+      // Without a connection, fetching the audio says so.
+      if (doc) await useReaderStore.getState().retryGeneration(doc.id).catch(() => {});
+      rt.prefetcher?.retryFailed();
+    },
     isBlockSkipped: (blockId) => {
       const skip = getSkipState();
       return skip ? isBlockSkipped(skip.blocks.get(blockId), skip.prefs) : false;
     },
     wordsForChunk: (chunkId) => decodedChunks.get(chunkId)?.words,
     timingSourceForChunk: (chunkId) => decodedChunks.get(chunkId)?.timingSource,
+    jumpedTo: (chunkId) => rt.jumpedTo === chunkId,
     getBufferedChunkIds: () => rt.engine?.getBufferedChunkIds() ?? [],
     openAndPlay: (docId) => openAt(rt, { docId, autoplay: true }),
     transferHere: () => transferHere(rt),

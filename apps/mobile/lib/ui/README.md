@@ -8,8 +8,8 @@ screen builds one of these by hand.
 | Level | Folder | Parts |
 |---|---|---|
 | tokens | `lib/theme/tokens.dart` (generated: `docs/design-system.md`), `kotoba_theme.dart` | colours, text styles, button and sheet themes |
-| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon`, `ProgressLine`, `Loading`, `ProgressButton`, `SampleButton` |
-| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showTopSheet`, `DropdownChip`, `ChoiceTile`, `showMessage` / `messageSnackBar`, `TaskProgress`, `SectionHeader`, `SectionTitle`, `GroupCard`, `ItemRow`, `ItemHeader` |
+| atoms | `atoms/` | `PlayButton`, `TouchIconButton`, `OptionButton`, `DangerTextButton`, `IconLabelButton`, `TurtleIcon`, `ProgressLine`, `Loading`, `ProgressButton`, `SampleButton`, `ownDirection` |
+| molecules | `molecules/` | `NoticeBanner`, `showConfirmDialog`, `showTextInputDialog`, `showSheet`, `showFormSheet`, `showTopSheet`, `DropdownChip`, `ChoiceTile`, `showMessage` / `messageSnackBar`, `TaskProgress`, `SectionHeader`, `SectionTitle`, `GroupCard`, `ItemRow`, `ItemHeader` |
 
 - **`PlayButton(playing, onPressed, busy, large)`**: the round filled
   play/pause button (mini player, player, the computer's remote). `busy`
@@ -29,6 +29,8 @@ screen builds one of these by hand.
 - **`ProgressButton(value, icon, what)`**: a button in a ring that fills
   (saving a book to the phone).
 - **`SampleButton(name, playing, loading)`**: hear a voice.
+- **`ownDirection(text)`**: a book's title, chapter or quote for a line of the
+  app's own: a Hebrew or Arabic one keeps its "!" at its end.
 - **`SectionHeader(text, count, small, rule, trailing, inset)`**: every
   heading over a part of a page, with the room around it. `small` is a muted
   label over a group (settings); `rule` runs a line to `trailing` (Downloads).
@@ -49,6 +51,8 @@ screen builds one of these by hand.
 - **`showSheet(context, builder, maxHeightFactor, seeThrough, maxWidth)`**:
   every bottom sheet. Keeps clear of the system bars; `maxHeightFactor`
   caps its height; `seeThrough` leaves the page undimmed.
+- **`showFormSheet(context, child)`**: a bottom sheet to type in: above the
+  keyboard, and it scrolls when that leaves too little room.
 - **`showTopSheet(context, builder)`**: a page that slides down from the
   top and back up when closed (the computer's books, opened from its name
   in the Library).

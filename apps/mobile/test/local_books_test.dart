@@ -124,6 +124,41 @@ void main() {
       expect(left(), isEmpty);
     });
 
+    test('at the last sentence that is read it is finished', () async {
+      Map<String, List<int>> files(String body) => {
+        'mimetype': utf8.encode('application/epub+zip'),
+        'META-INF/container.xml': utf8.encode(
+          '<container><rootfiles><rootfile full-path="c.opf"/></rootfiles>'
+          '</container>',
+        ),
+        'c.opf': utf8.encode(
+          '<package><metadata/><manifest><item id="a" href="a.xhtml" '
+          'media-type="application/xhtml+xml"/></manifest>'
+          '<spine><itemref idref="a"/></spine></package>',
+        ),
+        'a.xhtml': utf8.encode('<html><body>$body</body></html>'),
+      };
+      const read = '<p>It was short. It was good. It ended.</p>';
+      const notes =
+          '<aside epub:type="footnotes"><p>A note. One more.</p></aside>';
+      for (final body in [read, '$read$notes']) {
+        final doc = await books.add(
+          file(zipOf(files(body))),
+          filename: 'short.epub',
+        );
+        for (final b in [books, LocalBooks(baseDir: dir)]) {
+          expect(b.progressAt(doc.id, 'b0:s1'), lessThan(0.5));
+          expect(b.progressAt(doc.id, 'b0:s2'), 1);
+        }
+      }
+      // Kept by an earlier version, which didn't write where reading ends.
+      final doc = books.docs.last;
+      final about = File('${dir.path}/local_books/${doc.id}/book.json');
+      final json = jsonDecode(about.readAsStringSync()) as Map;
+      about.writeAsStringSync(jsonEncode(json..remove('last_read')));
+      expect(LocalBooks(baseDir: dir).progressAt(doc.id, 'b0:s2'), 1);
+    });
+
     test('its pictures come from the phone, and nothing else does', () async {
       final sample = File('../../samples/outline-images.epub');
       final doc = await books.add(sample.path, filename: 'i.epub');
@@ -510,6 +545,127 @@ void main() {
       await t.runAsync(() => host.close());
     });
 
+    testWidgets('a book the computer opens takes the place of the one whose '
+        'page is in front', (t) async {
+      final (d, _) = await alone();
+      upright(t);
+      final books = await t.runAsync(() async {
+        await addBooks(d.uploads, d.downloads.local, [
+          (path: _file(d, smallBook()), name: 'mill.epub', mime: null),
+          (
+            path: _file(
+              d,
+              epubOf({
+                'a.xhtml': page('<h1>Fog</h1><p>Grey all day.</p>'),
+              }, title: 'The Fog'),
+              'fog.epub',
+            ),
+            name: 'fog.epub',
+            mime: null,
+          ),
+        ]);
+        return d.downloads.local.docs;
+      });
+      final mill = books!.firstWhere((b) => b.title.contains('Mill'));
+      final fog = books.firstWhere((b) => b.title == 'The Fog');
+      await t.pumpWidget(KotobaApp(deps: d));
+      await t.pumpAndSettle();
+      final host = d.player!;
+      final nav = t.state<NavigatorState>(find.byType(Navigator).first);
+      Future<void> settle() async {
+        for (var i = 0; i < 10; i++) {
+          await t.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await t.pump(const Duration(milliseconds: 100));
+        }
+      }
+
+      void shows(DocSummary b) {
+        expect(t.takeException(), isNull);
+        expect(find.byKey(const Key('player-closed')), findsNothing);
+        expect(find.byType(PlayerScreen, skipOffstage: false), findsOneWidget);
+        expect(
+          t.widget<Text>(find.byKey(const Key('player-headline'))).data,
+          b.title,
+        );
+      }
+
+      // Its page is open and it was played; then one only looked at.
+      for (final (from, to, played) in [
+        (mill, fog, true),
+        (mill, fog, false),
+      ]) {
+        final a = (await t.runAsync(
+          () => host.openStream(from, preview: !played),
+        ))!;
+        if (played) await t.runAsync(a.play);
+        unawaited(nav.push(playerRoute(a)));
+        await _pass(
+          t,
+          () => find.byKey(const Key('player-headline')).evaluate().isNotEmpty,
+        );
+        final b = (await t.runAsync(() => host.openDoc(to.id)))!;
+        expect(a.isClosed, isTrue);
+        await settle();
+        shows(to);
+        expect(b.isClosed, isFalse);
+        nav.pop();
+        await settle();
+        expect(find.byType(PlayerScreen, skipOffstage: false), findsNothing);
+      }
+
+      // Stopped with its page open; then the last book is picked up again.
+      final a = (await t.runAsync(() => host.openStream(mill)))!;
+      unawaited(nav.push(playerRoute(a)));
+      await settle();
+      await t.runAsync(host.close);
+      await settle();
+      expect(find.byKey(const Key('player-closed')), findsOneWidget);
+      await t.runAsync(host.resumeLast);
+      await settle();
+      shows(mill);
+      await t.runAsync(host.close);
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a book listened to is in progress once its page is closed or '
+        'it is paused', (t) async {
+      final (d, _) = await alone();
+      final doc = (await t.runAsync(
+        () =>
+            d.downloads.local.add(_file(d, smallBook()), filename: 'mill.epub'),
+      ))!;
+      await openLibrary(t, d);
+      expect(find.text('Only on this phone'), findsOneWidget);
+      await t.tap(find.text(doc.title).last);
+      await _pass(t, () => d.player!.current?.map != null);
+      final c = d.player!.current!;
+      await t.runAsync(c.play);
+      await t.runAsync(() => c.seekTo(3000));
+      await t.pump();
+      await t.tap(find.byKey(const Key('player-close')));
+      await _pass(t, () => find.byType(PlayerScreen).evaluate().isEmpty);
+      await _pass(t, () => find.textContaining('% read').evaluate().isNotEmpty);
+      expect(find.text('Continue'), findsOneWidget);
+      expect(find.text('Only on this phone'), findsNothing);
+
+      // Going on from the mini player, until it is paused there.
+      final before = d.player!.store.position(c.download.exportId)!;
+      var told = 0;
+      d.player!.addListener(() => told++);
+      await t.runAsync(() => c.seekTo(before.ms + 2000));
+      expect(told, 0);
+      await t.runAsync(c.pause);
+      await t.pump();
+      expect(told, 1);
+      expect(
+        d.player!.store.position(c.download.exportId)!.ms,
+        greaterThan(before.ms),
+      );
+      await t.runAsync(() => d.player!.close());
+    });
+
     testWidgets('Settings make sense', (t) async {
       final (d, _) = await alone();
       await t.runAsync(
@@ -572,6 +728,26 @@ void main() {
         expect(d.downloads.local.importing.value, isNull);
       },
     );
+
+    test('a protected PDF waits for a computer too', () async {
+      final (d, _) = await alone();
+      final pdf = latin1
+          .decode(File('../../samples/outline.pdf').readAsBytesSync())
+          .replaceFirst(
+            RegExp(r'trailer\s*<<'),
+            'trailer << /Encrypt << /Filter /Standard >> ',
+          );
+      final said = await addBooks(d.uploads, d.downloads.local, [
+        (
+          path: _file(d, latin1.encode(pdf), 'x.pdf'),
+          name: 'x.pdf',
+          mime: null,
+        ),
+      ]);
+      expect(said, startsWith(EpubProblem.locked.message));
+      expect(said, contains('Your computer can read it, unless a password'));
+      expect([for (final i in d.uploads.items) i.name], ['x.pdf']);
+    });
 
     test('a PDF with text is read here (#344)', () async {
       final (d, _) = await alone();

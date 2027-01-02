@@ -198,6 +198,13 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   DocSummary? _choiceDoc;
   SavedPosition? _choicePhone;
 
+  /// The computer's place that question was answered for: until something
+  /// happens there, [recheckDesktop] has nothing new to ask.
+  (String?, double, String?)? _answered;
+  static (String?, double, String?)? _placeOf(DocSummary? doc) => doc == null
+      ? null
+      : (doc.positionSentenceId, doc.positionOffsetS, doc.lastActiveAt);
+
   /// Where the book was when it opened at a restored position (null when it
   /// started from the beginning). Drives the "You left off at" line and the
   /// seek-bar marker; cleared once the user moves away from it.
@@ -439,7 +446,9 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     speed = store.speed(download.exportId);
     _readAt = null;
     await backend.setSpeed(speed);
-    final saved = store.position(download.exportId);
+    final book = store.position(PlayerStore.bookId(download.docId));
+    await _textFor(book?.sentenceId, book?.offsetS ?? 0);
+    final saved = store.placeIn(download, map);
     var localMs = 0;
     if (saved != null) {
       localMs = saved.ms;
@@ -763,6 +772,18 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
 
   Future<void> togglePlay() => playing ? pause() : play();
 
+  /// Play by someone who can see a question: the phone's place would go over a
+  /// newer one of the computer, so that is asked about first. A computer that
+  /// is slow to answer doesn't keep the book waiting. False when it asks now
+  /// and doesn't play.
+  Future<bool> playOrAsk() async {
+    final asked = choice;
+    await recheckDesktop(within: const Duration(seconds: 1));
+    if (choice != null && choice != asked) return false;
+    await play();
+    return true;
+  }
+
   /// How often someone went to a place themselves (a chapter, a bookmark, the
   /// bar, a skip), for the text to go there too.
   int picks = 0;
@@ -779,6 +800,13 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
       ..moved();
     final max = durationMs > 0 ? durationMs : ms;
     positionMs = ms.clamp(0, max);
+    // On past the chapter the sleep timer stops at: it goes along, or the
+    // jump itself would count as that chapter's end.
+    final sleepEnd = sleep.chapterEndMs;
+    if (sleepEnd != null && positionMs >= sleepEnd) {
+      final end = map?.chapterEndMsAt(positionMs);
+      if (end != null) sleep = SleepTimerState.endOfChapter(end);
+    }
     _resetSavable();
     _userMoved = true;
     _movedAt = playing ? null : _now();
@@ -844,16 +872,20 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   /// the question again when the computer was active after the phone last
   /// saved its place and the two are far apart (#215). Not while playing,
   /// and not when the phone's place is the newer one: that was already
-  /// asked, or chosen, when the book was loaded.
-  Future<void> recheckDesktop() async {
+  /// asked, or chosen, when the book was loaded. [within]: how long the
+  /// computer gets to answer.
+  Future<void> recheckDesktop({
+    Duration within = const Duration(seconds: 4),
+  }) async {
     if (_closed || playing || choice != null || fetchDoc == null) return;
     DocSummary? doc;
     try {
-      doc = await fetchDoc!().timeout(const Duration(seconds: 4));
+      doc = await fetchDoc!().timeout(within);
     } catch (_) {}
     if (_closed || playing || choice != null || doc == null) return;
+    if (_placeOf(doc) == _answered) return;
     knownDoc = doc;
-    final saved = store.position(download.exportId);
+    final saved = store.placeIn(download, map);
     final c = positionChoice(
       map: map,
       doc: doc,
@@ -896,6 +928,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   Future<void> choose({required bool desktop}) async {
     final c = choice, doc = _choiceDoc, m = map;
     choice = null;
+    _answered = _placeOf(doc);
     _choiceDoc = null;
     final phone = _choicePhone;
     _choicePhone = null;
@@ -926,6 +959,7 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
   /// Closes the question, staying where the book is.
   void dismissChoice() {
     choice = null;
+    _answered = _placeOf(_choiceDoc);
     _choiceDoc = null;
     _choicePhone = null;
     notifyListeners();
@@ -940,9 +974,10 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
 
   void _savePosition() {
     if (!_userMoved || (_closed && positionMs == 0)) return;
-    // A stream's timeline shifts as estimates become real durations: keep
-    // the place in the text too (like [_pushPosition]).
-    final spot = isStream ? _spotAt(_savableMs) : null;
+    // The place in the text too (like [_pushPosition]): a stream's timeline
+    // shifts as estimates become real durations, and the book's other copies
+    // have timelines of their own.
+    final spot = _spotAt(_savableMs);
     final place = (
       ms: _savableMs,
       sentenceId: spot?.sentenceId,
@@ -950,16 +985,22 @@ class PlayerController extends ChangeNotifier implements ListenedPlayer {
     );
     if (place == _lastSaved) return;
     _lastSaved = place;
-    unawaited(
-      store.savePosition(
-        download.exportId,
-        _savableMs,
-        _movedAt ?? _now(),
-        sentenceId: spot?.sentenceId,
-        offsetS: spot?.offsetS ?? 0,
-        said: spot?.said,
-      ),
-    );
+    final at = _movedAt ?? _now();
+    if (!isStream) {
+      unawaited(store.savePosition(download.exportId, _savableMs, at));
+    }
+    if (isStream || spot != null) {
+      unawaited(
+        store.savePosition(
+          isStream ? download.exportId : PlayerStore.bookId(download.docId),
+          _savableMs,
+          at,
+          sentenceId: spot?.sentenceId,
+          offsetS: spot?.offsetS ?? 0,
+          said: spot?.said,
+        ),
+      );
+    }
     final p = _unsent();
     if (p != null) unawaited(syncer!.remember(p));
   }

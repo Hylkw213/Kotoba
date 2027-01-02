@@ -56,6 +56,11 @@ export function chapterIdForSentence(text: DocumentText, sentenceId: string | nu
 let foundProgress: ReaderState["synthesisProgress"] = {};
 let progressTimer: ReturnType<typeof setTimeout> | undefined;
 
+/** The same for how far reading the books in is: a dozen events per book, which
+ * with a folder of 300 froze the library for half a minute. */
+const foundStages = new Map<string, Pick<Document, "extract_stage" | "extract_pct">>();
+let stageTimer: ReturnType<typeof setTimeout> | undefined;
+
 /** Books that went to the Trash, here or on another device: the player still saves the position
  * of one it had loaded, and the api no longer knows it. */
 const trashedIds = new Set<string>();
@@ -424,6 +429,27 @@ function dequeued(d: Document): Document {
   return { ...d, background_synthesis: false, audio_mode: d.audio_mode === "full" ? "save" : d.audio_mode, prepared_at: d.audio_mode === "full" ? null : d.prepared_at, prepare_from_sentence_id: null };
 }
 
+/** What is chosen for a book or said about it, which can also be changed on
+ * the phone or with the `kotoba` command. */
+const CHOICES = [
+  "title", "author", "series", "series_index", "language", "language_override", "detected_language",
+  "engine_id", "voice_id", "speed", "finished", "learning",
+  "skip_captions", "skip_footnotes", "skip_tables", "skip_front_matter", "skip_references",
+] as const satisfies readonly (keyof Document)[];
+
+/** The open book with what these fresh rows say was chosen for it, except what
+ * changed in this window after they were asked for (`asked`: the open book
+ * then). Its place is the player's. `Document.ephemeral` never goes back to true. */
+function openWithChoices(open: Document | null, fresh: Document[], asked: Document | null): Document | null {
+  const row = open && fresh.find((d) => d.id === open.id);
+  if (!row) return open;
+  const found: Partial<Document> = open.ephemeral && !row.ephemeral ? { ephemeral: false } : {};
+  if (asked?.id === open.id) {
+    for (const k of CHOICES) if (open[k] === asked[k] && row[k] !== open[k]) Object.assign(found, { [k]: row[k] });
+  }
+  return Object.keys(found).length > 0 ? { ...open, ...found } : open;
+}
+
 export const useReaderStore = create<ReaderState>((set, get) => ({
   documents: [],
   trash: [],
@@ -455,10 +481,18 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   loadLibrary: async () => {
     set({ libraryLoading: true, error: null });
+    const asked = get().currentDoc;
     try {
       const documents = await api.listDocuments();
       for (const d of documents) if (!ownDeletes.has(d.id)) trashedIds.delete(d.id); // restored elsewhere
-      set({ documents: documents.map(withHeardPlace), libraryLoading: false, libraryLoaded: true, libraryFailed: false });
+      const shown = documents.map(withHeardPlace);
+      const before = get().currentDoc;
+      const open = openWithChoices(before, shown, asked);
+      set({ documents: shown, currentDoc: open, libraryLoading: false, libraryLoaded: true, libraryFailed: false });
+      // As in `updateDocumentDetails`: its parts are spoken differently now.
+      if (before && open && open.language_override !== before.language_override) await get().onExtractDone(open.id);
+      // As in `updateSettings`: a person leaves out something else than what is skipped.
+      if (before && open && open.engine_id !== before.engine_id && [open.engine_id, before.engine_id].includes(RECORDING)) await get().refreshParts(open.id);
     } catch (err) {
       set({ error: String(err), libraryLoading: false, libraryLoaded: true, libraryFailed: true });
     }
@@ -478,7 +512,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   uploadAndTrack: async (file, once) => {
     const doc = await api.uploadDocument(file, once);
-    set((s) => ({ documents: [doc, ...s.documents.filter((d) => d.id !== doc.id)] }));
+    set((s) => ({ documents: [doc, ...s.documents.filter((d) => d.id !== doc.id)], currentDoc: openWithChoices(s.currentDoc, [doc], s.currentDoc) }));
     return doc;
   },
 
@@ -876,14 +910,23 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   onLibraryExtractProgress: (docId: string, stage: string, pct: number | null) => {
-    set((s) => ({
-      documents: s.documents.map((d) =>
-        d.id === docId ? { ...d, extract_stage: stage, extract_pct: pct } : d,
-      ),
-    }));
+    foundStages.set(docId, { extract_stage: stage, extract_pct: pct });
+    if (stageTimer) return; // goes along with the others
+    const show = () => {
+      if (foundStages.size === 0) return;
+      const found = new Map(foundStages);
+      foundStages.clear();
+      set((s) => ({ documents: s.documents.map((d) => (found.has(d.id) ? { ...d, ...found.get(d.id) } : d)) }));
+    };
+    show();
+    stageTimer = setTimeout(() => {
+      stageTimer = undefined;
+      show();
+    }, 250);
   },
 
   onLibraryExtractDone: async (docId: string) => {
+    foundStages.delete(docId);
     try {
       const doc = await api.getDocument(docId);
       set((s) => ({ documents: s.documents.map((d) => (d.id === docId ? doc : d)) }));
@@ -902,6 +945,7 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
   },
 
   onLibraryExtractFailed: (docId: string, error: string | null) => {
+    foundStages.delete(docId);
     set((s) => ({
       documents: s.documents.map((d) =>
         d.id === docId ? { ...d, status: "failed", error, extract_stage: null, extract_pct: null } : d,
@@ -1148,7 +1192,10 @@ export const useReaderStore = create<ReaderState>((set, get) => ({
 
   refreshSynthesisProgress: async (docId: string) => {
     try {
-      foundProgress[docId] = await api.getSynthesisProgress(docId);
+      const progress = await api.getSynthesisProgress(docId);
+      // Not in one line: that writes to the `foundProgress` from before the
+      // request, which `show` has replaced in the meantime.
+      foundProgress[docId] = progress;
       if (progressTimer) return; // goes along with the others
       const show = () => {
         const found = foundProgress;

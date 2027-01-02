@@ -21,6 +21,7 @@ import logging
 from pathlib import Path
 
 from .ebook import AnyBook, is_ebook, open_book
+from .language import one_line
 from .pdf_info import pdf_author, pdf_title
 
 _log = logging.getLogger(__name__)
@@ -48,7 +49,7 @@ def epub_series(book: AnyBook) -> tuple[str | None, float | None]:
     for attrs, _text in book.meta_elements:
         name = attrs.get("name")
         if name == "calibre:series" and (attrs.get("content") or "").strip():
-            calibre_name = attrs["content"].strip()
+            calibre_name = one_line(attrs["content"])
         elif name == "calibre:series_index":
             calibre_index = _parse_index(attrs.get("content"))
     if calibre_name:
@@ -59,7 +60,7 @@ def epub_series(book: AnyBook) -> tuple[str | None, float | None]:
     for attrs, text in book.meta_elements:
         prop = attrs.get("property")
         if prop == "belongs-to-collection" and text:
-            collections.append((attrs.get("id"), text))
+            collections.append((attrs.get("id"), one_line(text)))
         elif prop and attrs.get("refines", "").startswith("#"):
             refines.setdefault(attrs["refines"][1:], {})[prop] = text
     # Prefer a collection explicitly typed "series"; fall back to the first.
@@ -79,7 +80,7 @@ def _read_epub(path: Path) -> dict:
     out = _empty()
     with open_book(path) as book:
         out["title"] = (book.metadata_values("title") or [None])[0]
-        out["authors"] = [v.strip() for v in book.metadata_values("creator") if v and v.strip()]
+        out["authors"] = [name for v in book.metadata_values("creator") if (name := one_line(v or ""))]
         out["series"], out["series_index"] = epub_series(book)
     return out
 
@@ -112,7 +113,7 @@ def read_metadata(path: str | Path) -> dict:
     except Exception:
         _log.warning("could not read metadata from %s", path, exc_info=True)
         out = _empty()
-    out["title"] = (out["title"] or "").strip() or None
+    out["title"] = one_line(out["title"] or "") or None
     out["author"] = ", ".join(out["authors"]) or None
     if out["series"] is not None:
         out["series"] = out["series"].strip() or None

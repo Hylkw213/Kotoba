@@ -372,6 +372,14 @@ export function QueueTab({
     };
   }, [refreshGeneration]);
 
+  // Completed: what finished while this page wasn't open isn't in the list of
+  // books yet. When that list is still on its way, it comes with it.
+  const libraryLoaded = useReaderStore((s) => s.libraryLoaded);
+  const hadLibrary = useRef(libraryLoaded);
+  useEffect(() => {
+    if (hadLibrary.current) void loadLibrary?.();
+  }, [loadLibrary]);
+
   // The SSE event covers queue changes; the moving numbers need a poll. Also
   // with a full graphics card: nothing else tells when a book is listened to.
   const polling = busy && !pausedAll;
@@ -758,7 +766,7 @@ export function QueueTab({
           <div className="dl-hero-text">
             <span className="dl-hero-title">
               <TextButton title={item.title} onClick={() => onSelect(item.doc_id)}>
-                {item.title}
+                <bdi>{item.title}</bdi>
               </TextButton>
             </span>
             {info?.author && <div className="dl-hero-author">{info.author}</div>}

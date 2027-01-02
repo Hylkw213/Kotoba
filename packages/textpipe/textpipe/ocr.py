@@ -1,8 +1,9 @@
 """Scanned-page detection and Tesseract OCR (pypdfium2 render + tesseract).
 
 Detection: a page is "scanned" if its layout-extracted text (excluding
-picture/formula boxes) is under 50 characters, or its "picture" boxes cover
-more than 80% of the page area.
+picture/formula boxes) is under 50 characters while a picture, outlines or an
+unreadable font can hold more (``short_page_has_its_text``), or its "picture"
+boxes cover more than 80% of the page area.
 
 OCR: the page rendered by pypdfium2 at 300 dpi (grayscale) and passed to
 Tesseract via ``textpipe.tesseract`` (stdin/stdout, no temp files), one page per task in a
@@ -62,7 +63,8 @@ def needs_ocr_retry(page: Page) -> bool:
 def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
     """Cheap scanned-page detection directly against the PDF's native
     text/image layers (no layout pass): a page is scanned if its native
-    text layer is under ``_SCAN_MIN_CHARS`` characters or raster images
+    text layer is under ``_SCAN_MIN_CHARS`` characters (and the page has
+    something else that can hold its text) or raster images
     cover more than ``_SCAN_IMAGE_COVERAGE`` of it.
 
     Used for the "scanned pages" report and as the top-up OCR trigger
@@ -74,6 +76,7 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
     import pypdfium2 as pdfium
 
     from .pdf_heuristic import page_image_coverage as _pdfium_image_coverage
+    from .pdf_heuristic import short_page_has_its_text
 
     scanned: list[int] = []
     pdf = pdfium.PdfDocument(str(pdf_path))
@@ -84,9 +87,11 @@ def detect_scanned_pages_pdf(pdf_path: str | Path) -> list[int]:
             text_len = len(tp.get_text_range().strip())
             tp.close()
             coverage = _pdfium_image_coverage(page)
-            page.close()  # or pdfium keeps its decoded images
-            if text_len < _SCAN_MIN_CHARS or coverage > _SCAN_IMAGE_COVERAGE:
+            if coverage > _SCAN_IMAGE_COVERAGE or (
+                text_len < _SCAN_MIN_CHARS and not short_page_has_its_text(page, coverage)
+            ):
                 scanned.append(pi)
+            page.close()  # or pdfium keeps its decoded images
     finally:
         pdf.close()
     return scanned

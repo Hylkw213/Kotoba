@@ -87,7 +87,7 @@ function ChapterMatches({ docId, reference }: { docId: string; reference: Refere
           const automatic = m.manual ? "Automatic" : m.refs.length ? `Automatic: ${names(m.refs)}` : "Automatic: no counterpart";
           return (
             <li key={c.id}>
-              <span className="edition-chapter-title" title={c.title}>
+              <span className="edition-chapter-title" dir="auto" title={c.title}>
                 {c.title}
               </span>
               <ChapterSelect
@@ -188,7 +188,7 @@ export function EditionDialog({ docId, onClose }: { docId: string; onClose: () =
       ) : (
         <div className="edition-body">
           <p className="edition-title">
-            {doc.title}
+            <bdi>{doc.title}</bdi>
             {doc.language && <Hint as="span"> {languageName(doc.language)}</Hint>}
           </p>
           <p className="edition-status">{referenceStatusText(reference)}</p>

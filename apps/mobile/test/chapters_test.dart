@@ -450,6 +450,37 @@ void main() {
       expect(find.text('Already on this phone'), findsOneWidget);
     });
 
+    testWidgets('a file from before the book changed is made again', (t) async {
+      final (_, api) = await open(
+        t,
+        files: [
+          file('w'),
+          file('p', chapters: 'Chapter 2'),
+        ],
+      );
+      api.exports = [
+        ExportItem.fromJson(const {
+          'job_id': 'p',
+          'status': 'done',
+          'format': 'm4b',
+          'chapter_ids': ['b'],
+          'chapters_label': 'Chapter 2',
+          'outdated': true,
+        }),
+      ];
+      await menu(t);
+      await t.tap(find.byKey(const Key('more-saveAudio')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('save-saveChapters')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('chapter-b')));
+      await t.pump();
+      await t.tap(find.byKey(const Key('chapters-save')));
+      await settle(t);
+      expect(api.started.single.$1, 'm4b');
+      expect(api.started.single.$2, ['b']);
+    });
+
     testWidgets('a failed list can be tried again', (t) async {
       final (_, api) = await open(t, files: [file('w')]);
       api.textError = const SocketException('gone');

@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   currentWordIndex: null as number | null,
   currentChunkId: null as string | null,
 }));
-const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true, setFollowingPlayback: (on: boolean) => {
+const readerState = vi.hoisted(() => ({ currentDoc: null as { language: string } | null, chunks: [] as unknown[], focusMode: false, recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {}, followingPlayback: true, setFollowingPlayback: (on: boolean) => {
     readerState.followingPlayback = on;
   } }));
 const player = vi.hoisted(() => ({
@@ -108,6 +108,18 @@ describe("TextView DOM behavior", () => {
     act(() => root.unmount());
     container.remove();
     HTMLElement.prototype.scrollIntoView = original;
+  });
+
+  it("sets a book in the direction of its language", async () => {
+    await render();
+    expect(container.querySelector("p")!.dir).toBe("ltr");
+    readerState.currentDoc = { language: "he-IL" };
+    try {
+      await render("c2");
+      expect([...container.querySelectorAll("p")].map((p) => p.dir)).toEqual(Array(5).fill("rtl"));
+    } finally {
+      readerState.currentDoc = null;
+    }
   });
 
   it("renders the whole book with one sentence span each, and a break where a chapter starts", async () => {
@@ -285,6 +297,14 @@ describe("TextView DOM behavior", () => {
         act(() => start.click());
         expect(player.seekToSentence).toHaveBeenCalledWith("c1-b1-s", 21);
         expect(container.querySelector('[aria-label="Read from this line"]')).toBeNull();
+
+        // A line of Arabic starts at the right.
+        sentence().closest("p")!.style.direction = "rtl";
+        await act(async () => {
+          sentence().dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientX: 200, clientY: 20 }));
+          await new Promise((done) => requestAnimationFrame(() => done(null)));
+        });
+        expect(container.querySelector<HTMLButtonElement>('[aria-label="Read from this line"]')!.style.left).toBe("306px");
       } finally {
         Range.prototype.getClientRects = rects;
       }

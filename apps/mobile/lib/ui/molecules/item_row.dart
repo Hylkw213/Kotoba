@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../theme/tokens.dart';
+import '../atoms/own_direction.dart';
 
 /// A line about one book in a list: its cover (40 by 60), the title over one
 /// quiet line, then on the right what is going on ([side]) and the row's own
@@ -73,7 +74,7 @@ class ItemRow extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      title,
+                      ownDirection(title),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: t.titleSmall?.copyWith(
@@ -153,7 +154,7 @@ class ItemHeader extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    ownDirection(title),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: t.textTheme.titleMedium,

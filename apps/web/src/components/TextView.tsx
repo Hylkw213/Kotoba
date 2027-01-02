@@ -24,6 +24,28 @@ import { cx, EmptyState, IconButton, TextButton } from "../ui";
 
 const readerWrap = () => document.querySelector<HTMLElement>(".reader-column-wrap");
 
+/** Where to scroll to: which element, and where in the window it comes. */
+type Place = { el: HTMLElement; block: ScrollLogicalPosition };
+
+function placeOf(selector: string, block: ScrollLogicalPosition): Place | null {
+  const el = (readerWrap() ?? document).querySelector<HTMLElement>(selector);
+  return el && { el, block };
+}
+
+/** How near the edge of the window the spoken word may come. */
+const WORD_MARGIN_PX = 20;
+
+/** Where the voice is: its sentence. One that is taller than the window can
+ * have its middle far from the voice, so there it is the spoken word (or the
+ * start, while no word is known yet). */
+function spokenPlace(id: string | null): Place | null {
+  const sentence = id === null ? null : placeOf(`[data-sentence-id="${id}"]`, "center");
+  const wrap = readerWrap();
+  if (!sentence || !wrap || sentence.el.getBoundingClientRect().height <= wrap.clientHeight) return sentence;
+  const word = sentence.el.querySelector<HTMLElement>(".current-word");
+  return word ? { el: word, block: "center" } : { el: sentence.el, block: "start" };
+}
+
 /** On the blocks where a click on a word looks it up. */
 const LOOK_UP_ATTR = "data-look-up";
 
@@ -82,6 +104,7 @@ export function TextView({
   const currentWordIndex = useAudioStore((s) => s.currentWordIndex);
   const currentChunkId = useAudioStore((s) => s.currentChunkId);
   const reading = useReadingStore((s) => s.reading);
+  const dir = useReaderStore((s) => textDirection(s.currentDoc?.language ?? null));
   const player = usePlayer();
 
   // Language learning (#325): the text next to each sentence, and the words.
@@ -228,7 +251,7 @@ export function TextView({
   // So the place is held until the layout has settled, or until the reader
   // scrolls.
   const holding = useRef<{ release: () => void; longer: () => void } | null>(null);
-  const holdPlace = useCallback((find: () => string, block: ScrollLogicalPosition) => {
+  const holdPlace = useCallback((find: () => Place | null) => {
     holding.current?.release();
     const container = columnRef.current?.closest<HTMLElement>(".reader-column-wrap") ?? null;
     const last = performance.now() + LAYOUT_LONGEST_MS;
@@ -245,13 +268,13 @@ export function TextView({
       holding.current = null;
     };
     const hold = () => {
-      const el = (container ?? document).querySelector<HTMLElement>(find());
-      const now = el?.getBoundingClientRect().top;
-      if (el && (top === undefined || Math.abs(now! - top) > 1)) {
+      const place = find();
+      const now = place?.el.getBoundingClientRect().top;
+      if (place && (top === undefined || Math.abs(now! - top) > 1)) {
         longer();
-        el.scrollIntoView({ block, behavior: "auto" });
-        top = el.getBoundingClientRect().top;
-      } else if (!el || document.fonts?.status === "loading") longer();
+        place.el.scrollIntoView({ block: place.block, behavior: "auto" });
+        top = place.el.getBoundingClientRect().top;
+      } else if (!place || document.fonts?.status === "loading") longer();
       if (performance.now() < until) raf = requestAnimationFrame(hold);
       else release();
     };
@@ -261,15 +284,14 @@ export function TextView({
     hold();
   }, []);
   const holdCurrent = useCallback(
-    () => holdPlace(() => `[data-sentence-id="${currentSentenceIdRef.current}"]`, "center"),
+    () => holdPlace(() => spokenPlace(currentSentenceIdRef.current)),
     [holdPlace],
   );
   /** To the sentence being read: smoothly when it is near. */
   const showCurrent = () => {
     if (behaviorFor("smooth") === "auto") return holdCurrent();
-    document
-      .querySelector<HTMLElement>(`[data-sentence-id="${currentSentenceIdRef.current}"]`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const place = spokenPlace(currentSentenceIdRef.current);
+    place?.el.scrollIntoView({ block: place.block, behavior: "smooth" });
   };
   useEffect(
     () => () => {
@@ -289,7 +311,7 @@ export function TextView({
     if (!el || didInitialScrollRef.current === landKey) return;
     didInitialScrollRef.current = landKey;
     setFollowing(false);
-    holdPlace(() => `[data-sentence-id="${id}"]`, "start");
+    holdPlace(() => placeOf(`[data-sentence-id="${id}"]`, "start"));
   }, [landKey, setFollowing, holdPlace]);
 
   // Nothing being read yet: open at the reader's chapter (the saved place's
@@ -303,8 +325,8 @@ export function TextView({
 
   useEffect(() => {
     if (!currentSentenceId) return;
-    const el = document.querySelector<HTMLElement>(`[data-sentence-id="${currentSentenceId}"]`);
-    if (!el) return; // sentence's span not rendered yet -- try again on the next update
+    const place = spokenPlace(currentSentenceId);
+    if (!place) return; // sentence's span not rendered yet -- try again on the next update
 
     const isInitialLand = didInitialScrollRef.current !== landKey;
     if (isInitialLand) {
@@ -316,9 +338,22 @@ export function TextView({
     }
 
     if (isInitialLand || behaviorFor("smooth") === "auto") holdCurrent();
-    else el.scrollIntoView({ block: "center", behavior: "smooth" });
+    else place.el.scrollIntoView({ block: place.block, behavior: "smooth" });
     didInitialScrollRef.current = landKey;
   }, [landKey, currentSentenceId, setFollowing, holdCurrent]);
+
+  // Inside a sentence taller than the window (a table is one sentence too) the
+  // voice walks out of view: go along once its word gets to the edge. This also
+  // finishes a smooth scroll that blocks mounting on the way cut short.
+  useEffect(() => {
+    const wrap = readerWrap();
+    if (currentWordIndex === null || !followingRef.current || holding.current || !wrap?.clientHeight) return;
+    const word = wrap.querySelector(".current-word")?.getBoundingClientRect();
+    const view = wrap.getBoundingClientRect();
+    if (!word || (word.top >= view.top + WORD_MARGIN_PX && word.bottom <= view.bottom - WORD_MARGIN_PX)) return;
+    const place = spokenPlace(currentSentenceId);
+    place?.el.scrollIntoView({ block: place.block, behavior: "smooth" });
+  }, [currentSentenceId, currentChunkId, currentWordIndex]);
 
   // ---- going to a chapter (chapter list, chapter nav, a seek elsewhere) ----
   // While following the voice, the voice's sentence is the place to be: it
@@ -342,7 +377,7 @@ export function TextView({
 
   // The jump target is mounted by now (it is in the window's forced list).
   useLayoutEffect(() => {
-    if (jump) holdPlace(() => `[${BLOCK_INDEX_ATTR}="${jump.index}"]`, "start");
+    if (jump) holdPlace(() => placeOf(`[${BLOCK_INDEX_ATTR}="${jump.index}"]`, "start"));
   }, [jump, holdPlace]);
 
   // ---- the chapter on screen ----
@@ -435,7 +470,7 @@ export function TextView({
         .find((el) => el.getBoundingClientRect().bottom > top + 1)
         ?.getAttribute(BLOCK_INDEX_ATTR);
       // On the next frame: it is laid out anew by then.
-      requestAnimationFrame(() => holdPlace(() => `[${BLOCK_INDEX_ATTR}="${topBlock}"]`, "start"));
+      requestAnimationFrame(() => holdPlace(() => placeOf(`[${BLOCK_INDEX_ATTR}="${topBlock}"]`, "start")));
     };
     const unsubscribeReading = useReadingStore.subscribe((now, before) => {
       if (layoutKey(now.reading) !== layoutKey(before.reading)) keepPlace();
@@ -676,6 +711,7 @@ export function TextView({
           {startsChapter && <hr className="chapter-break" aria-hidden />}
           <BlockView
             block={block}
+            dir={dir}
             chunks={chunks}
             currentSentenceId={isActiveBlock ? currentSentenceId : null}
             currentWordIndex={isActiveBlock ? currentWordIndex : null}
@@ -837,7 +873,7 @@ function GapNote({ language, translated, working }: { language: string | null; t
   const docId = useLearningStore((s) => s.docId);
   const what = `Not in the ${language ? `${languageName(language)} ` : ""}book`;
   return (
-    <span className="reference-gap">
+    <span className="reference-gap" dir="ltr">
       {translated ? `${what}: machine translation` : working ? `${what}: translating…` : what}
       {!translated && !working && docId && (
         <>
@@ -1122,7 +1158,7 @@ function BlockSentences({
             </IconButton>
           )}
           {open && (
-            <span className="reference-under">
+            <span className="reference-under" dir={textDirection(inline.language)}>
               <ReferenceText match={match} active={active} learn={inline} />
             </span>
           )}
@@ -1151,6 +1187,8 @@ export function skippableLabelText(kind: Block["kind"], isSkipped: boolean): str
 }
 
 interface BlockViewProps extends SentencesProps {
+  /** The way the book's language is written. */
+  dir: "ltr" | "rtl";
   isSkipped: boolean;
   /** Not the first entry of a reference list: the label stands above that one. */
   continuesList: boolean;
@@ -1159,6 +1197,7 @@ interface BlockViewProps extends SentencesProps {
 
 const BlockView = memo(function BlockView({
   block,
+  dir,
   chunks,
   currentSentenceId,
   currentWordIndex,
@@ -1217,7 +1256,7 @@ const BlockView = memo(function BlockView({
     return parallelRows(block, learn.matches).map((row) => (
       <div className={cx("parallel", row.from > 0 && "parallel-next")} key={row.from}>
         <div>{own(content(row), row.from === 0)}</div>
-        <div className={cx("parallel-reference", `parallel-${block.kind}`)}>
+        <div className={cx("parallel-reference", `parallel-${block.kind}`)} dir={textDirection(learn.language)}>
           {row.from === 0 && learn.gaps.has(block.id) && (
             <GapNote language={learn.language} translated={row.matches.some(byMachine)} working={learn.working} />
           )}
@@ -1238,10 +1277,10 @@ const BlockView = memo(function BlockView({
 
   if (block.kind === "code") return <pre className="code-block">{block.text}</pre>;
   if (block.kind === "title") {
-    return beside((text) => <h2 className="block-title">{text}</h2>);
+    return beside((text) => <h2 className="block-title" dir={dir}>{text}</h2>);
   }
   if (block.kind === "section-header") {
-    return beside((text) => <h3 className="block-section-header">{text}</h3>);
+    return beside((text) => <h3 className="block-section-header" dir={dir}>{text}</h3>);
   }
 
   const classes = ["reader-block"];
@@ -1250,7 +1289,7 @@ const BlockView = memo(function BlockView({
   if (block.kind === "list-item") classes.push("list-item");
 
   return beside((text, first) => (
-    <p className={classes.join(" ")}>
+    <p className={classes.join(" ")} dir={dir}>
       {first && block.skippable && !continuesList && (
         <span className="skippable-label">{skippableLabelText(block.kind, isSkipped)}</span>
       )}

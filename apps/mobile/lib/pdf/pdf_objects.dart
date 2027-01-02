@@ -377,7 +377,7 @@ class PdfDocument {
       ok = false;
     }
     if (!ok || doc.root == null) doc._scan();
-    if (doc.trailer['Encrypt'] != null) throw EpubProblem.protected;
+    if (doc.trailer['Encrypt'] != null) throw EpubProblem.locked;
     if (doc.root == null) throw EpubProblem.damaged;
     return doc;
   }
@@ -919,6 +919,12 @@ class PdfPage {
       ];
     }
     return [0, 0, 612, 792];
+  }
+
+  /// How far the page is turned clockwise when it is shown: 0, 90, 180 or 270.
+  int get rotation {
+    final r = doc.get(inherited['Rotate']);
+    return r is num && r % 90 == 0 ? r.toInt() % 360 : 0;
   }
 
   /// The page's content, its streams joined.

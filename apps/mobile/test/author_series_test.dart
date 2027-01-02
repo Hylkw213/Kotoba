@@ -42,6 +42,35 @@ void main() {
     expect(seriesLabel(d('x')), isNull);
   });
 
+  test('names sort as on the computer: accents and numbers', () {
+    const sorted = [
+      '“Emma”',
+      '1984',
+      'Apfel',
+      'Band',
+      'Band 2',
+      'band 10',
+      'Bände',
+      'Émile',
+      'Über Land',
+      'Zebra',
+      'Οδύσσεια',
+      'Ёлка',
+      'Книга',
+    ];
+    final docs = [for (final t in sorted.reversed) d(t, author: t, series: t)];
+    expect(sortDocs(docs, LibrarySort.title).map((x) => x.id), sorted);
+    for (final by in [LibrarySort.author, LibrarySort.series]) {
+      expect(groupDocs(docs, by).map((g) => g.heading), sorted);
+    }
+    // Case and accents make no difference: the number in the series does.
+    final saga = groupDocs([
+      d('b', author: 'A', series: 'Saga', index: 2),
+      d('a', author: 'A', series: 'SAGÁ', index: 1),
+    ], LibrarySort.author);
+    expect(saga.single.docs.map((x) => x.id), ['a', 'b']);
+  });
+
   test('author grouping: series in order, unknown author last', () {
     final g = groupDocs([
       d('orphan'),

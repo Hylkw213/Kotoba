@@ -22,7 +22,8 @@ your file manager, or choose **Open without adding** in the Add book dialog. It
 isn't put in your library: it is under **Continue**, marked "Not in your
 library", with your place in it. When you haven't read it for 30 days, Kotoba
 forgets it. Above the text, **Add to library** keeps it and **Forget it** removes
-it from Kotoba at once. Your own file isn't touched. Opening several files at once adds them all,
+it from Kotoba at once. Your own file isn't touched. A file that is in your library
+folder is a library book, also when you open it this way. Opening several files at once adds them all,
 and **Add files you open** in Settings always adds them.
 
 **Your place is kept while you read**, with the voice or without it: a page you

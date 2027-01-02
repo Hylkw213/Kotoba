@@ -15,6 +15,7 @@ import '../widgets/phone_voice_tile.dart';
 import '../widgets/voice_tile.dart';
 import 'player_controller.dart';
 import 'player_host.dart';
+import 'player_parts.dart' show bookLanguage;
 import 'voice_sample_player.dart';
 import '../ui/ui.dart';
 import '../theme/tokens.dart';
@@ -23,11 +24,6 @@ import '../theme/tokens.dart';
 /// "United Kingdom"), else the whole label.
 String androidVoiceRegion(String label) =>
     RegExp(r'\(([^)]+)\)').firstMatch(label)?.group(1)?.trim() ?? label;
-
-/// The book's language, as far as the phone knows.
-String? bookLanguage(Deps deps, PlayerController c) =>
-    c.knownDoc?.language ??
-    deps.downloads.texts.doc(c.download.docId)?.language;
 
 /// Opens the book again in another voice, in place of the player's page
 /// (`reopenPlayer`, handed over by the page: this sheet doesn't know it).

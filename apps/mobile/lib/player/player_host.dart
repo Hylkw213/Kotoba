@@ -88,6 +88,7 @@ class PlayerHost extends ChangeNotifier
     this.reading,
     this.bookmarkPollEvery = const Duration(seconds: 60),
     this.listenGrace = const Duration(minutes: 10),
+    bool Function(String docId)? onPhone,
   }) : _backendFactory = backendFactory ?? JustAudioBackend.new,
        _streamFactory = streamBackendFactory,
        syncer = PositionSyncer(
@@ -96,6 +97,7 @@ class PlayerHost extends ChangeNotifier
          onTransportError: app.noteSlowRequest,
          onPushed: app.bumpLibrary,
          hold: app.holdListening,
+         onPhone: onPhone,
        ),
        nowPlaying = NowPlayingReporter(
          api: () => app.isConnected ? app.api : null,
@@ -189,6 +191,21 @@ class PlayerHost extends ChangeNotifier
   PlayerController? preview;
   bool _wasConnected = false;
 
+  /// The loaded book while it is being opened by the computer or a headset
+  /// button: nobody shows its page then, so a page still open on the book it
+  /// took over from does.
+  PlayerController? get takenOver => _takingOver > 0 ? current : null;
+  int _takingOver = 0;
+
+  Future<T> _takeOver<T>(Future<T> Function() open) async {
+    _takingOver++;
+    try {
+      return await open();
+    } finally {
+      _takingOver--;
+    }
+  }
+
   /// Keeps the phone's listener (and so the desktop's dial-out link) open
   /// while a book is loaded: the media session / foreground service keeps
   /// the process alive in the background, and streaming needs the link.
@@ -205,13 +222,19 @@ class PlayerHost extends ChangeNotifier
     if (!identical(c, _watched)) {
       _watched?.removeListener(_onPlayState);
       _watched = c;
+      _wasPlaying = false;
       c?.addListener(_onPlayState);
     }
     _onPlayState();
   }
 
+  bool _wasPlaying = false;
+
   void _onPlayState() {
     final c = current;
+    final paused = _wasPlaying && c != null && !c.playing;
+    _wasPlaying = c?.playing ?? false;
+    if (paused) notifyListeners(); // its place was saved
     if (c != null && (c.playing || c.loading)) {
       _graceTimer?.cancel();
       _graceTimer = null;
@@ -283,6 +306,14 @@ class PlayerHost extends ChangeNotifier
     preview?.onScreen = _foreground;
   }
 
+  /// The computer's bookmarks changed, which it also says when a book came
+  /// out of its Trash: what waited for that book goes too.
+  void onBookmarksChanged() {
+    unawaited(bookmarks?.sync());
+    unawaited(syncer.flush());
+    unawaited(listening?.sync());
+  }
+
   void _onAppChanged() {
     final c = app.isConnected;
     if (c && !_wasConnected) {
@@ -326,7 +357,9 @@ class PlayerHost extends ChangeNotifier
   /// it (headset play button / media resumption with the app not running).
   /// False when there is nothing to resume or it cannot be opened.
   @override
-  Future<bool> resumeLast() async {
+  Future<bool> resumeLast() => _takeOver(_resumeLast);
+
+  Future<bool> _resumeLast() async {
     try {
       final last = store.lastPlayed();
       if (last == null) return false;
@@ -452,6 +485,12 @@ class PlayerHost extends ChangeNotifier
     if (current == c) unawaited(store.saveLastPlayed(kind, id));
   }
 
+  /// The page of [c] was closed: saves its place, and the Library shows it.
+  void pageClosed(PlayerController c) {
+    c.onBackground();
+    notifyListeners();
+  }
+
   /// Closes [c] when it is the [preview] (its screen closed without playing
   /// it); the loaded book is left alone.
   Future<void> dropPreview(PlayerController c) async {
@@ -513,7 +552,7 @@ class PlayerHost extends ChangeNotifier
   }
 
   /// The id streaming playback of [docId] is stored under (position, speed).
-  static String streamId(String docId) => 'stream-$docId';
+  static String streamId(String docId) => PlayerStore.bookId(docId);
 
   /// Streams [doc] from the desktop while it is still being synthesized (or
   /// returns the already-loaded controller for it). Needs a connection.
@@ -703,8 +742,12 @@ class PlayerHost extends ChangeNotifier
     return c;
   }
 
+  /// [showing]: the caller shows its page (see [takenOver]).
   @override
-  Future<PlayerController?> openDoc(String docId) async {
+  Future<PlayerController?> openDoc(String docId, {bool showing = false}) =>
+      showing ? _openDoc(docId) : _takeOver(() => _openDoc(docId));
+
+  Future<PlayerController?> _openDoc(String docId) async {
     try {
       final own = local?.doc(docId);
       if (own != null) return await openStream(own);

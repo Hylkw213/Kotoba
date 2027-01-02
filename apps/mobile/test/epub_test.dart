@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:kotoba_companion/epub/encodings.dart';
 import 'package:kotoba_companion/epub/epub_import.dart';
 import 'package:kotoba_companion/epub/epub_package.dart';
 import 'package:kotoba_companion/epub/epub_text.dart';
@@ -133,6 +134,56 @@ void main() {
       expect(spoken(t), ['The text.']);
     });
 
+    test('hidden text is not read, a hidden title or note stays', () {
+      final t = read(
+        epubOf({
+          'a.xhtml': page(
+            '<h2 hidden="hidden">One</h2>'
+            '<p>Seen <span style="visibility:hidden">not </span>this.</p>'
+            '<p style="color:red; Display: none">No.</p>'
+            '<div hidden="hidden"><p>No.</p></div>'
+            '<p style="display:block">Yes.</p>'
+            '<aside epub:type="footnote" hidden="hidden"><p>A note.</p></aside>',
+          ),
+        }),
+      );
+      expect(spoken(t), ['One', 'Seen this.', 'Yes.']);
+      expect(skipped(t), ['A note.']);
+    });
+
+    test('what the stylesheet hides with a class is not read', () {
+      final t = read(
+        epubOf(
+          {
+            'a.xhtml':
+                '<html><head><link rel="stylesheet" href="css/s.css"/></head><body>'
+                '<p class="a hid">No.</p><p>vis<span class="off">no</span>ible</p>'
+                '<p class="off">Yes.</p><div class="veil"><p>No.</p></div>'
+                '<p class="gone">Shown when asked.</p><p class="later">Later.</p>'
+                '<p class="hid" style="display: block">Own style.</p>'
+                '<h2 class="hid">Two</h2></body></html>',
+          },
+          files: {
+            'css/s.css': utf8.encode(
+              '/* x */ @import url(a.css); .hid, span.off { color: red; display: none !important } '
+              '.veil { visibility: hidden } .gone { display: none } '
+              '.gone:target, div.x > .gone { display: block } .hid::before { display: block } '
+              '@media print { p { display: none } } '
+              '.later { display: none } p.later { display: block }',
+            ),
+          },
+        ),
+      );
+      expect(spoken(t), [
+        'visible',
+        'Yes.',
+        'Shown when asked.',
+        'Later.',
+        'Own style.',
+        'Two',
+      ]);
+    });
+
     test('a list with a few links in it is read', () {
       final t = read(
         epubOf({
@@ -201,6 +252,53 @@ void main() {
         expect(spoken(t), ['Loose text here', 'next!']);
       },
     );
+
+    group('an older encoding', () {
+      Uint8List book(String encoding, List<int> text) => epubOf(
+        {'a.xhtml': ''},
+        outside: {
+          'OEBPS/a.xhtml': [
+            ...ascii.encode(
+              '<?xml version="1.0" encoding="$encoding"?><html><body><p>',
+            ),
+            ...text,
+            ...ascii.encode('</p></body></html>'),
+          ],
+        },
+      );
+
+      for (final (encoding, bytes, text) in [
+        ('windows-1251', [0xC3, 0xEB, 0xE0, 0xE2, 0xE0], 'Глава'),
+        ('CP1251', [0xC3, 0xEB, 0xE0, 0xE2, 0xE0], 'Глава'),
+        ('koi8-r', [0xE7, 0xCC, 0xC1, 0xD7, 0xC1], 'Глава'),
+        ('ISO-8859-2', [0xA3, 0xF3, 0x64, 0xBC], 'Łódź'),
+        ('iso8859_15', [0xA4, 0x20, 0xBD, 0x75, 0x66], '€ œuf'),
+        ('windows-1253', [0xC1, 0xE2, 0xE3], 'Αβγ'),
+        // Said to be older, but UTF-8 all the same.
+        ('windows-1251', utf8.encode('Глава'), 'Глава'),
+        ('shift_jis', utf8.encode('第一章'), '第一章'),
+      ]) {
+        test('$encoding: $text', () {
+          expect(spoken(read(book(encoding, bytes))), [text]);
+        });
+      }
+
+      test('every table is whole', () {
+        for (final t in encodingTables.values) {
+          expect(t.length, 128);
+        }
+      });
+
+      test('of thousands of characters: says so', () {
+        final sjis = [0x91, 0xE6, 0x88, 0xEA, 0x8F, 0xCD];
+        for (final encoding in ['shift_jis', 'GBK', 'euc-kr', 'big5']) {
+          expect(
+            () => read(book(encoding, sjis)),
+            fails(EpubProblem.oldEncoding),
+          );
+        }
+      });
+    });
   });
 
   group('sentences', () {

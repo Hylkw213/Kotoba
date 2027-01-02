@@ -166,7 +166,7 @@ export function BookRowCard({
       </CoverThumb>
       {bar}
       <div className="library-item-info">
-        <div className="library-item-title">{doc.title}</div>
+        <div className="library-item-title" dir="auto">{doc.title}</div>
         <div className="library-item-meta">{meta}</div>
       </div>
     </RowButton>

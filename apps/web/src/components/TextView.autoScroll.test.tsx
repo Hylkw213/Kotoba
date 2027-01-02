@@ -10,7 +10,9 @@ import { TextView } from "./TextView";
 const state = vi.hoisted(() => ({
   currentSentenceId: null as string | null,
   currentWordIndex: null as number | null,
+  currentChunkId: null as string | null,
 }));
+const spoken = vi.hoisted(() => ({ words: undefined as unknown[] | undefined }));
 const readerState = vi.hoisted(() => ({ chunks: [] as unknown[], focusMode: false,
   recenterNonce: 0, chapterNavNonce: 0, setVisibleChapter: (_id: string) => {},
   followingPlayback: true,
@@ -29,7 +31,7 @@ vi.mock("../player/PlayerContext", () => ({
   usePlayer: () => ({
     seekToSentence: vi.fn(),
     isBlockSkipped: () => false,
-    wordsForChunk: () => undefined,
+    wordsForChunk: () => spoken.words,
   }),
 }));
 
@@ -263,5 +265,72 @@ describe("TextView auto-scroll-to-follow (Spotify synced-lyrics style)", () => {
     } finally {
       rafSpy.mockRestore();
     }
+  });
+
+  describe("in a sentence taller than the window", () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0 }) as DOMRect;
+    /** Where the word being read is; the window shows 0 to 500. */
+    let wordTop = 0;
+    const target = () => scrollSpy.mock.contexts.at(-1) as HTMLElement;
+    const render = () => act(async () => root.render(<TextView text={makeText()} chapterId="c1" />));
+
+    beforeEach(() => {
+      readerState.chunks = [{ id: "k1", char_start: 21, char_end: 43 }];
+      spoken.words = [
+        { char_start: 0, char_end: 6, s: 0, e: 1 },
+        { char_start: 7, char_end: 15, s: 1, e: 2 },
+      ];
+      Object.defineProperty(container, "clientHeight", { value: 500 });
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.sentenceId === "s2") return rect(0, 3000);
+        return this.classList.contains("current-word") ? rect(wordTop, 20) : rect(0, this === container ? 500 : 20);
+      });
+    });
+    afterEach(() => {
+      vi.restoreAllMocks();
+      readerState.chunks = [];
+      spoken.words = undefined;
+      state.currentChunkId = null;
+    });
+
+    const open = async () => {
+      state.currentSentenceId = "s1";
+      await render();
+      await act(async () => void vi.advanceTimersByTime(4000)); // landed
+      scrollSpy.mockClear();
+    };
+    const say = (index: number | null, top: number) => {
+      Object.assign(state, { currentSentenceId: "s2", currentChunkId: "k1", currentWordIndex: index });
+      wordTop = top;
+      return render();
+    };
+
+    it("goes to the spoken word, not to the middle of the sentence", async () => {
+      await open();
+      await say(0, 100);
+      expect(target().textContent).toBe("Second");
+      expect(scrollSpy).toHaveBeenLastCalledWith({ block: "center", behavior: "smooth" });
+    });
+
+    it("goes to its start while no word is known", async () => {
+      await open();
+      await say(null, 0);
+      expect(target().dataset.sentenceId).toBe("s2");
+      expect(scrollSpy).toHaveBeenLastCalledWith({ block: "start", behavior: "smooth" });
+    });
+
+    it("goes along when the word leaves the window, unless the reader scrolled away", async () => {
+      await open();
+      await say(0, 100);
+      scrollSpy.mockClear();
+      await say(1, 300);
+      expect(scrollSpy).not.toHaveBeenCalled();
+      await say(0, 490);
+      expect(target().classList.contains("current-word")).toBe(true);
+      act(() => void container.dispatchEvent(new Event("wheel", { bubbles: true })));
+      scrollSpy.mockClear();
+      await say(1, 700);
+      expect(scrollSpy).not.toHaveBeenCalled();
+    });
   });
 });

@@ -137,6 +137,65 @@ async def test_garbage_from_the_engine_fails_the_part_only_transiently(data_dir,
     assert not audio_store.opus_path("doc-1", "kokoro", "v1", 1.0, chunk["id"]).exists()
 
 
+@pytest.mark.parametrize("program", ["ffmpeg", "espeak-ng"])
+async def test_parts_wait_for_a_missing_program(data_dir, tmp_path, monkeypatch, program):
+    """ffmpeg, or espeak-ng for most languages, wasn't installed: the parts
+    stayed failed for good, also once it was there and after a restart."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    monkeypatch.setenv("PATH", str(bin_dir))
+
+    def answer(request, normal):
+        if program == "espeak-ng":
+            return httpx.Response(500, json={"detail": "espeak-ng not found on PATH"}, request=request)
+        return httpx.Response(200, json=normal)
+
+    engine = FakeEngine("kokoro", "http://kokoro.test", coresident=True, initially_loaded=True)
+    db = await open_db(tmp_path / "test.sqlite")
+    bus = EventBus()
+    cfg = EngineConfig(id="kokoro", display_name="kokoro", url=engine.base_url, coresident=True)
+    mgr = EngineManager(bus, [cfg], transport=_faulty_transport(engine, answer))
+    sched = Scheduler(db, bus, mgr)
+    chunk = make_chunk(0, text="Hello there friend")
+    write_doc_files("doc-1", [chunk])
+
+    async def part() -> dict:
+        row = await audio_store.get_chunk_audio(db, "doc-1", chunk["id"], "kokoro", "v1", 1.0)
+        assert row is not None
+        return dict(row)
+
+    try:
+        await insert_doc(db, "doc-1", "kokoro", "v1")
+        for _ in range(MAX_ATTEMPTS):
+            job = await sched._next_job("kokoro", set())
+            if job is None:
+                break
+            await sched._run_job("kokoro", job, set())
+        row = await part()
+        assert row["status"] == "failed"
+        if program == "ffmpeg":
+            assert row["error"] == "ffmpeg isn't installed"  # the player shows it
+        else:  # as it is after the re-arm rounds
+            await audio_store.set_status(
+                db, "doc-1", chunk["id"], "kokoro", "v1", 1.0, "failed",
+                error=row["error"].removeprefix(TRANSIENT_ERROR_PREFIX),
+            )
+        await sched.stop()
+        sched = Scheduler(db, bus, mgr)  # Kotoba was opened again
+        await mgr.list_instances("kokoro")
+        assert await sched._maybe_rearm_transient_failures("kokoro") is False
+
+        installed = bin_dir / program
+        installed.write_text("#!/bin/sh\n")
+        installed.chmod(0o755)
+        assert await sched._maybe_rearm_transient_failures("kokoro") is True
+        assert ((await part())["status"], (await part())["attempts"]) == ("pending", 0)
+    finally:
+        await sched.stop()
+        await mgr.stop()
+        await db.close()
+
+
 async def test_empty_engine_audio_is_not_saved_as_a_part(data_dir, tmp_path):
     """F-2: zero samples for speakable text would silently drop it from
     the book; it counts as a (transient) failure instead."""

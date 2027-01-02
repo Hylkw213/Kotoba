@@ -31,7 +31,7 @@ from dataclasses import dataclass, replace
 
 from .clean import strip_superscript_markers
 from .extract import Box, RawDocument, modal_font_size
-from .language import cjk_chapter
+from .language import cjk_chapter, one_line
 
 _NUMBER_WORDS = (
     "one two three four five six seven eight nine ten eleven twelve "
@@ -104,13 +104,13 @@ def looks_like_chapter_heading(text: str) -> bool:
 def from_toc(raw: RawDocument) -> list[ChapterSeed]:
     seeds: list[ChapterSeed] = []
     for level, title, page1 in raw.toc:
-        seeds.append(ChapterSeed(title=title.strip(), level=level, start_page=max(page1 - 1, 0)))
+        seeds.append(ChapterSeed(title=one_line(title), level=level, start_page=max(page1 - 1, 0)))
     _attach_toc_box_refs(raw, seeds)
     return seeds
 
 
 def _normalize_title(s: str) -> str:
-    return re.sub(r"\s+", " ", s).strip().lower()
+    return one_line(s).lower()
 
 
 def _title_matches_box(box_text: str, title: str) -> bool:
@@ -196,7 +196,7 @@ def from_heading_boxes(raw: RawDocument) -> list[ChapterSeed]:
                 continue
             if box.boxclass not in ("title", "section-header"):
                 continue
-            text = strip_superscript_markers(box.raw_text).strip()
+            text = one_line(strip_superscript_markers(box.raw_text))
             if not text:
                 continue
             if _looks_like_body_fragment(text):
@@ -223,9 +223,9 @@ def from_font_clustering(raw: RawDocument) -> list[ChapterSeed]:
         for bi, box in enumerate(page.boxes):
             if box.role != "speak" or box.boxclass != "text":
                 continue
-            text = strip_superscript_markers(box.raw_text).strip()
-            if not text or len(text) > 80 or len(box.lines) > 2:
-                continue
+            text = one_line(strip_superscript_markers(box.raw_text))
+            if not text or len(text) > 80 or len(box.lines) > 2 or text.isdigit():
+                continue  # (a number that is a chapter is a heading already)
             big_font = bool(box.max_fontsize and box.max_fontsize >= threshold)
             if big_font and (_is_bold(box) or looks_like_chapter_heading(text)):
                 seeds.append(

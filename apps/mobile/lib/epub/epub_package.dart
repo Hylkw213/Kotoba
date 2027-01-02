@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../protocol/visible_text.dart';
+import 'encodings.dart';
 import 'zip_file.dart';
 
 class EpubItem {
@@ -277,6 +278,8 @@ XmlDocument _xml(Uint8List raw) {
       decodeText(raw).trimLeft(),
       entityMapping: const XmlDefaultEntityMapping.html5(),
     );
+  } on EpubProblem {
+    rethrow;
   } catch (_) {
     throw EpubProblem.damaged;
   }
@@ -284,7 +287,29 @@ XmlDocument _xml(Uint8List raw) {
 
 final _declared = RegExp(r'''^\s*<\?xml[^>]*?encoding\s*=\s*["']([\w.-]+)''');
 
-/// Text as its byte order mark or XML declaration says; UTF-8 without.
+/// Encodings with thousands of characters, whose tables the phone hasn't.
+final _tooLarge = RegExp(
+  r'^(x-)?(shift-?jis|sjis|ms-?kanji|ms932|windows-(31j|932|936|949|950)|'
+  r'cp(932|936|949|950)|euc-|iso-2022-|gb|big5|ks-c-5601|uhc|hz)',
+);
+
+/// The name [declared] goes by in [encodingTables].
+String _encodingName(String declared) {
+  final n = declared.toLowerCase().replaceAll('_', '-');
+  return switch (n) {
+    'latin1' || 'latin-1' || 'iso8859-1' || 'ascii' => 'iso-8859-1',
+    'latin2' || 'latin-2' => 'iso-8859-2',
+    'latin9' || 'latin-9' => 'iso-8859-15',
+    'tis-620' || 'iso-8859-11' => 'windows-874',
+    _ =>
+      n
+          .replaceFirst(RegExp(r'^(x-)?cp-?(?=125\d$|874$)'), 'windows-')
+          .replaceFirst(RegExp(r'^iso-?8859-?(?=\d)'), 'iso-8859-'),
+  };
+}
+
+/// Text as its byte order mark or XML declaration says; UTF-8 without. Throws
+/// [EpubProblem.oldEncoding] for one the phone can't read.
 String decodeText(Uint8List b) {
   if (b.length >= 2 &&
       (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF)) {
@@ -297,14 +322,32 @@ String decodeText(Uint8List b) {
   final head = latin1.decode(
     Uint8List.sublistView(b, 0, b.length.clamp(0, 200)),
   );
-  final name = _declared.firstMatch(head)?.group(1)?.toLowerCase();
+  final name = _encodingName(_declared.firstMatch(head)?.group(1) ?? 'utf-8');
   if (name == 'iso-8859-1' || name == 'windows-1252' || name == 'us-ascii') {
     return String.fromCharCodes([
       for (final c in b) c >= 0x80 && c < 0xA0 ? _cp1252[c - 0x80] : c,
     ]);
   }
+  final table = encodingTables[name];
+  final tooLarge = _tooLarge.hasMatch(name);
+  // Some books say so of text that is UTF-8 all the same.
+  if ((table != null || tooLarge) && !_isUtf8(b)) {
+    if (table == null) throw EpubProblem.oldEncoding;
+    return String.fromCharCodes([
+      for (final c in b) c < 0x80 ? c : table.codeUnitAt(c - 0x80),
+    ]);
+  }
   final s = utf8.decode(b, allowMalformed: true);
   return s.startsWith('\uFEFF') ? s.substring(1) : s;
+}
+
+/// Whether [b] is right as UTF-8 (and isn't Japanese in ASCII with escapes).
+bool _isUtf8(Uint8List b) {
+  try {
+    return !utf8.decode(b).contains('\x1B');
+  } on FormatException {
+    return false;
+  }
 }
 
 const _cp1252 = [

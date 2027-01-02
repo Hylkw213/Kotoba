@@ -162,6 +162,8 @@ describe("BookSearch", () => {
     // The quote keeps the original accenting and marks the match.
     expect(first.querySelector("mark")?.textContent).toBe("café");
     expect(first.querySelector(".book-search-hit-quote")!.textContent).toBe("The café was quiet.");
+    // Each in the direction of its own letters, for Hebrew and Arabic.
+    for (const part of ["chapter", "quote"]) expect(first.querySelector(`.book-search-hit-${part}`)!.getAttribute("dir")).toBe("auto");
     expect(second.querySelector(".book-search-hit-chapter")?.textContent).toBe("One");
     expect(second.querySelector("mark")?.textContent).toBe("cafe");
     expect(container.querySelector(".book-search-count")?.textContent).toBe("2 matches");

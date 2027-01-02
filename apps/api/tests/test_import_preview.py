@@ -114,6 +114,8 @@ async def test_a_file_that_crashes_the_process_costs_only_itself(client, monkeyp
         ("The Author_s Cut.pdf", "The Author's Cut"),
         ("my_notes_s.pdf", "my_notes_s"),
         (" -- a -- b.pdf", " -- a -- b"),
+        ("new\nline.txt", "new line"),
+        ("a\ttab and \r\n more.txt", "a tab and more"),
         (".pdf", ".pdf"),
     ],
 )

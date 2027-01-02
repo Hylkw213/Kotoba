@@ -70,3 +70,15 @@ it("goes back to automatic, and sends nothing when the language is unchanged", a
   await pressSave();
   expect(save).toHaveBeenCalledWith("d1", { language: null });
 });
+
+it("sends only what was typed when the book is read in while the dialog is open", async () => {
+  await open({ ...DOC, title: "arx2" });
+  await open({ ...DOC, title: "Its real title", series: "A series", series_index: 2, language_override: "nl" });
+  const author = host.querySelector<HTMLInputElement>('input[placeholder="Unknown author"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(author, "Some Author");
+    author.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await pressSave();
+  expect(save).toHaveBeenCalledWith("d1", { author: "Some Author" });
+});

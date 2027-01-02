@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../logic/coalescing_runner.dart';
 import '../protocol/kotoba_api.dart';
 import '../protocol/models.dart';
+import '../storage/download.dart';
 import 'logic/phone_clock.dart';
 import 'logic/sync_decision.dart';
 import 'logic/timeline_map.dart';
@@ -44,6 +45,7 @@ class SavedPosition {
 }
 
 /// Local persistence: position + speed per exportId, pending desktop syncs.
+/// A book's place in the text is under [bookId] whichever copy of it played.
 class PlayerStore {
   PlayerStore(this._prefs);
   final SharedPreferences _prefs;
@@ -82,6 +84,32 @@ class PlayerStore {
       if (said != sentenceId) 'said': ?said,
     }),
   );
+
+  /// The id of the streamed (or saved in parts) copy of [docId]. A file of the
+  /// book keeps its place there too, so every copy goes on from the last one.
+  static String bookId(String docId) => 'stream-$docId';
+
+  /// Where [d] goes on, on its timeline [map]: its own place, or the book's
+  /// when another copy of it played after that and [d] has that part.
+  SavedPosition? placeIn(Download d, TimelineMap? map) {
+    final own = position(d.exportId), book = position(bookId(d.docId));
+    final sid = book?.sentenceId;
+    if (book == null ||
+        sid == null ||
+        own != null && !book.updatedAt.isAfter(own.updatedAt)) {
+      return own;
+    }
+    final ms = map?.msForSentenceOrNext(sid, book.offsetS);
+    return ms == null
+        ? own
+        : SavedPosition(
+            ms,
+            book.updatedAt,
+            sentenceId: sid,
+            offsetS: book.offsetS,
+            said: book.said,
+          );
+  }
 
   Future<void> removePosition(String exportId) =>
       _prefs.remove('player.pos.$exportId');
@@ -185,6 +213,7 @@ class PositionSyncer {
     this.onTransportError,
     this.onPushed,
     this.hold,
+    this.onPhone,
     this.staleAfter = const Duration(seconds: 30),
     this.retryMin = const Duration(seconds: 2),
     this.retryMax = const Duration(seconds: 30),
@@ -211,6 +240,9 @@ class PositionSyncer {
   /// Keeps the connection open in the background; returns its release. A
   /// place is often sent as the app is left, which closes it.
   final void Function() Function()? hold;
+
+  /// Whether a book is in this phone's own Library.
+  final bool Function(String docId)? onPhone;
 
   /// How soon a place that couldn't be sent is tried again while the desktop
   /// is connected (doubling). Without a connection the next one does it.
@@ -326,6 +358,11 @@ class PositionSyncer {
         await store.clearPending(p);
         onPushed?.call();
       } on ApiException catch (e) {
+        if (e.notFound && (onPhone?.call(p.docId) ?? false)) {
+          // The desktop can take the book out of its Trash again: then the
+          // place goes there too, like its bookmarks.
+          continue;
+        }
         // Doc gone (404) or rejected (400): retrying will not help.
         if (e.notFound || e.status == 400 || e.status == 422) {
           await store.clearPending(p);

@@ -26,6 +26,7 @@ class BookmarkRepository extends ChangeNotifier {
     required this.store,
     required this.api,
     this.onTransportError,
+    this.onPhone,
     DateTime Function()? now,
     String Function()? newId,
   }) : _now = now ?? DateTime.now,
@@ -38,6 +39,9 @@ class BookmarkRepository extends ChangeNotifier {
   /// The connected api, or null when offline.
   final KotobaApi? Function() api;
   final void Function(Object error)? onTransportError;
+
+  /// Whether this phone has the book in its Library.
+  final bool Function(String docId)? onPhone;
   final DateTime Function() _now;
   final String Function() _newId;
 
@@ -174,8 +178,10 @@ class BookmarkRepository extends ChangeNotifier {
         }
       } on ApiException catch (e) {
         if (e.notFound) {
-          // The book is gone from the desktop: retrying won't help.
-          _settle(b, null);
+          // The book is gone from the desktop. On this phone it can still be
+          // read, and the desktop can take it out of its Trash again: then
+          // the bookmark goes there too. Without the book nobody sees it.
+          if (!(onPhone?.call(b.docId) ?? false)) _settle(b, null);
         } else if (e.status == 400 || e.status == 409 || e.status == 422) {
           // Refused, maybe by a bug or version mismatch: keep the user's
           // bookmark (still dirty) and go on with the others; the next sync

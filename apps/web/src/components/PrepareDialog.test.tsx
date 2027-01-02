@@ -135,6 +135,23 @@ describe("PrepareDialog", () => {
     expect(reader.enqueueGeneration.mock.calls).toEqual([["d1", undefined, true], ["d2", undefined, false]]);
   });
 
+  it.each(["Cancel", "Escape"])("adds no more books after %s while it is busy", async (how) => {
+    let added = () => {};
+    reader.enqueueGeneration.mockImplementationOnce(() => new Promise<void>((resolve) => (added = resolve)));
+    const onClose = vi.fn();
+    const onPrepared = vi.fn();
+    const books = ["d1", "d2", "d3"].map((id) => doc({ id, engine_id: "kitten", voice_id: "nl_sanne" }));
+    await act(async () => root.render(<PrepareDialog docs={books} onClose={onClose} onPrepared={onPrepared} />));
+    await prepare();
+    if (how === "Cancel") act(() => [...container.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click());
+    else act(() => void document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    await act(async () => added());
+    expect(reader.enqueueGeneration.mock.calls).toEqual([["d1", undefined, false]]);
+    expect(onPrepared).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("knows which models can read the book and which voice to start on", () => {
     expect(modelSpeaks(models.models[0], kokoro, shipped.index, "nl")).toBe(false);
     expect(modelSpeaks(models.models[2], undefined, shipped.index, "nl")).toBe(true); // off: from the shipped index

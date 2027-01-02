@@ -76,9 +76,11 @@ export function InSentence({ here, translation, machine, explained }: {
         </p>
       )}
       <p className="word-popover-translation">
-        {before}
-        {word && <mark>{word}</mark>}
-        {after}
+        <bdi>
+          {before}
+          {word && <mark>{word}</mark>}
+          {after}
+        </bdi>
         {machine && <Hint as="span"> Machine translation</Hint>}
       </p>
       {translation.length > LONG && (
@@ -245,8 +247,8 @@ export function Examples({ entries, open, language }: { entries: DictionaryEntry
         <ul className="word-examples">
           {items.map(([said, means], i) => (
             <li key={i}>
-              <span lang={language}>{said}</span>
-              {means && <Hint>{means}</Hint>}
+              <span lang={language} dir="auto">{said}</span>
+              {means && <Hint><bdi>{means}</bdi></Hint>}
             </li>
           ))}
         </ul>

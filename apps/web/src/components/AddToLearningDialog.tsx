@@ -82,7 +82,7 @@ function Added({ docId, onAnother, onClose }: { docId: string; onAnother: () => 
       <div className="pair-added">
         <BookCover doc={doc} />
         <div className="pair-added-text">
-          <p className="edition-title">{doc.title}</p>
+          <p className="edition-title" dir="auto">{doc.title}</p>
           {reference === undefined ? (
             <Hint role="status">Loading…</Hint>
           ) : reference ? (

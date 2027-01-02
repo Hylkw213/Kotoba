@@ -151,6 +151,24 @@ void main() {
     await c.pause();
   });
 
+  testWidgets(
+    'end of chapter: going to a later chapter takes the timer along',
+    (t) async {
+      await make();
+      await c.play();
+      c.setSleepEndOfChapter();
+      await c.nextChapter();
+      await t.pump(const Duration(milliseconds: 300));
+      expect(c.playing, isTrue);
+      expect(c.sleep.chapterEndMs, 20000);
+      // Within the chapter it stays.
+      await c.seekTo(15000);
+      expect(c.sleep.chapterEndMs, 20000);
+      c.cancelSleep();
+      await c.pause();
+    },
+  );
+
   testWidgets('a shake with no timer does nothing', (t) async {
     await make();
     c.extendSleepByShake();

@@ -52,13 +52,16 @@ router = APIRouter(route_class=StrictJSONRoute, tags=["exports"])
 _FILENAME_UNSAFE_RE = re.compile(r'[\x00-\x1f\x7f<>:"/\\|?*]+')
 _WINDOWS_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 _MAX_FILENAME_CHARS = 150
+# Linux counts bytes, at most 255, and a Japanese character takes three. With
+# room for an extension and what a browser adds while it downloads.
+_MAX_FILENAME_BYTES = 200
 
 
 def _safe_filename(title: str, chapters_label: str | None = None) -> str:
     # A long title is shortened, never the chapters after it.
     suffix = f" - {chapters_label}" if chapters_label else ""
-    room = _MAX_FILENAME_CHARS - len(suffix)
-    cleaned = " ".join(_FILENAME_UNSAFE_RE.sub("_", title).split())[:room].strip(" .")
+    cleaned = " ".join(_FILENAME_UNSAFE_RE.sub("_", title).split())[: _MAX_FILENAME_CHARS - len(suffix)]
+    cleaned = cleaned.encode()[: _MAX_FILENAME_BYTES - len(suffix.encode())].decode(errors="ignore").strip(" .")
     if not cleaned:
         return f"audiobook{suffix}"
     # `CON.m4b` is the console device on Windows, whatever the extension.
@@ -122,6 +125,9 @@ class ExportListItem(BaseModel):
     #: Which part played in which voice when it was exported
     #: (`MixedVoicesResponse.mix_id`); None = all in one voice.
     mix_id: str | None = None
+    #: The book reads something else by now (its text, title, language,
+    #: voice, or what is skipped), so this is not the file a new export would make.
+    outdated: bool = False
     size_bytes: int | None = None
     filename: str | None = None
     created_at: str
@@ -188,6 +194,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
     mix_id = None if body.one_voice else await _mix_id(doc_id, engine_id, voice_id)
 
     async with _starting(request.app):
+        reads = await export.reads_now(db, doc_id, row["title"], engine_id, body.include_skippable, chapter_ids)
         # Idempotent while an identical export is still pending/running: return
         # that job instead of starting a duplicate (a second tap, a second
         # client, a resumed-after-restart job...).
@@ -208,6 +215,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
                 and bool(ep.get("include_skippable", False)) == body.include_skippable
                 and ep.get("chapter_ids") == chapter_ids
                 and ep.get("mix_id") == mix_id
+                and ep.get("reads", reads) == reads
             ):
                 return ExportStarted(job_id=existing["id"], resumed_from=None, already_running=True)
 
@@ -245,6 +253,7 @@ async def start_export(doc_id: str, body: ExportRequest, request: Request) -> Ex
             chapters_label=chapters_label,
             one_voice=body.one_voice,
             mix_id=mix_id,
+            reads=reads,
             on_part_made=request.app.state.scheduler.complete_if_finished,
         )
         return ExportStarted(job_id=job_id, resumed_from=resumed_from)
@@ -288,13 +297,15 @@ async def cancel_export_endpoint(job_id: str, request: Request) -> dict:
     return {"job_id": job_id, "status": "cancelling"}
 
 
+def _params(row: Any) -> dict[str, Any]:
+    try:
+        return json.loads(row["params_json"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+
+
 def _row_to_list_item(row: Any) -> ExportListItem:
-    params: dict = {}
-    if row["params_json"]:
-        try:
-            params = json.loads(row["params_json"])
-        except (TypeError, ValueError):
-            params = {}
+    params = _params(row)
 
     status: str = row["status"]
     size_bytes: int | None = None
@@ -407,14 +418,30 @@ async def list_exports(doc_id: str, request: Request, partial: bool = False) -> 
     """`partial=true` also lists exports of selected chapters (see the module
     docstring for why they are left out otherwise)."""
     db = request.app.state.db
-    await fetch_doc_row(db, doc_id)  # 404 if unknown doc
+    doc = await fetch_doc_row(db, doc_id)  # 404 if unknown doc
     cur = await db.execute(
         "SELECT * FROM jobs WHERE doc_id = ? AND kind = 'export' ORDER BY created_at DESC, id DESC",
         (doc_id,),
     )
     rows = await cur.fetchall()
-    items = [_row_to_list_item(row) for row in rows]
-    return [i for i in items if partial or i.chapter_ids is None]
+    now: dict[str, str | None] = {}  # of each kind of export in the list
+    items: list[ExportListItem] = []
+    for row in rows:
+        item = _row_to_list_item(row)
+        if item.chapter_ids is not None and not partial:
+            continue
+        item.outdated = (item.engine_id, item.voice_id) != (doc["engine_id"], doc["voice_id"])
+        # Exports from before this was kept don't say what they read.
+        reads = _params(row).get("reads")
+        if reads is not None and not item.outdated:
+            kind = json.dumps([item.include_skippable, item.chapter_ids])
+            if kind not in now:
+                now[kind] = await export.reads_now(
+                    db, doc_id, doc["title"], doc["engine_id"], item.include_skippable, item.chapter_ids
+                )
+            item.outdated = reads != now[kind]
+        items.append(item)
+    return items
 
 
 @router.delete("/api/exports/{job_id}", status_code=204)

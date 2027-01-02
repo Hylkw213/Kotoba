@@ -57,6 +57,7 @@ const schemeMod = require("./src/scheme");
 const securityMod = require("./src/security");
 const themeMod = require("./src/theme");
 const settingsFileMod = require("./src/settingsfile");
+const pageCrashMod = require("./src/pagecrash");
 const relaunchMod = require("./src/relaunch");
 const updatesMod = require("./src/updates");
 const updateInstallMod = require("./src/updateinstall");
@@ -197,6 +198,10 @@ function setupAppSession() {
     callback({ cancel: !securityMod.isAllowedRendererRequest(details.url, APP_URL, { devServer: DEV_SERVER }) });
   });
   ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // Chromium's spell checker fetches its dictionaries from Google by itself,
+  // past the rule above, unless it has no language: turning it off doesn't stop
+  // that. Kotoba doesn't go online on its own (ADR 0039).
+  for (const s of [session.defaultSession, ses]) s.setSpellCheckerLanguages([]);
   return ses;
 }
 
@@ -335,10 +340,16 @@ function childBaseEnv() {
 // Python's default context also loads SSL_CERT_FILE, so pointing it at
 // certifi's bundle (already in the runtime: Hugging Face's downloads use
 // it) adds those roots to Windows' own. Elsewhere it's the same CA set.
+//
+// nltk.downloader.urlopen: NLTK's own refuses a web proxy, and a name that
+// resolves to a private address, as every name does with the fake-IP DNS of
+// some VPNs (198.18.x.x). That protects a server that fetches addresses
+// strangers give it. This one is fixed, and https checks who answers.
 const PREFETCH_MARKER = ".prefetched-v1";
 const PREFETCH_PY =
   "import os, certifi; os.environ.setdefault('SSL_CERT_FILE', certifi.where()); " +
-  "import nltk; from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
+  "import nltk.downloader, urllib.request; nltk.downloader.urlopen = urllib.request.urlopen; " +
+  "from wtpsplit_lite import SaT; SaT('sat-3l-sm'); " +
   "nltk.download('punkt_tab', download_dir=os.environ['NLTK_DATA'], quiet=True, raise_on_error=True)";
 
 function prefetchDone(modelsDir) {
@@ -431,6 +442,23 @@ function createAppWindow({ show = false } = {}) {
     },
   });
   logRenderer(appWin, "app");
+  const win = appWin;
+  pageCrashMod.reloadAfterCrash(win, {
+    quitting: () => quitting,
+    died: () => overlay?.hide(),
+    ask: async () => {
+      const { response } = await dialog.showMessageBox(win, {
+        type: "error",
+        title: "Kotoba",
+        message: "Kotoba's window stopped working again",
+        detail: "Your books and your place in them are safe.",
+        buttons: ["Reload", "Quit"],
+        cancelId: 1,
+      });
+      return response === 0;
+    },
+    quit: () => app.quit(),
+  });
   attachExternalLinkHandling(appWin);
   appWin.on("closed", () => {
     appWin = null;
@@ -651,6 +679,7 @@ async function start() {
       flavor === "rocm-no-access" ? gpuMod.permissionHelp() : flavor === "rocm" ? gpuMod.missingCxxHeaders({ osRelease: osRelease() }) : null;
 
     overlay = overlayMod.createOverlay({ dir: paths.socketDir, fs });
+    if (fs.existsSync(overlay.file)) overlay.hide(); // what a Kotoba that was killed left there
     // Linux only: the Docker version never ran on Windows (and Windows has
     // no getuid).
     // Folders Kotoba can't write to: owned by another user, read-only, or
@@ -1087,6 +1116,7 @@ function handleCrash(p, name, code) {
     bounds: appWin.getBounds(),
   });
   appWin.destroy();
+  overlay?.hide();
 }
 
 // Injects a full-page "Stopping…" overlay with executeJavaScript, which
@@ -1115,6 +1145,13 @@ async function showStoppingOverlay() {
   await Promise.race([win.webContents.executeJavaScript(js).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
 }
 
+// Kotoba again once this one has stopped (shutdown's last step), if that was
+// asked for: by a Restart button, or by opening it while it was stopping.
+const reopen = relaunchMod.createReopen((files) => {
+  const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
+  relaunchMod.relaunch({ app, args: [...args, ...files] });
+});
+
 // Stop the processes, then really quit. Runs once, however we got here
 // (window close, Ctrl-Q, a signal, or the splash "Quit" button). The final
 // step is app.quit(), not app.exit(): a normal quit goes through
@@ -1124,7 +1161,7 @@ async function shutdown() {
   if (quitting) return;
   quitting = true;
   console.log("[kotoba] shutting down…");
-  if (overlay) overlay.hide();
+  if (overlay) overlay.stop();
   if (updates) updates.stop();
   if (phone) await phone.stop().catch(() => {});
   if (agentAccess) await agentAccess.stop().catch(() => {});
@@ -1148,10 +1185,12 @@ async function shutdown() {
   }
   // Windows: a checked installer that waits runs now that nothing of
   // Kotoba's is running: started by "Restart to update", or by quitting
-  // after "Later" (src/updateinstall.js).
+  // after "Later" (src/updateinstall.js). It opens the new version itself;
+  // a Kotoba started next to it would be in its way.
+  let installing = false;
   if (updateInstaller) {
     try {
-      updateInstaller.runInstaller({ restart: restartIntoInstaller });
+      installing = updateInstaller.runInstaller({ restart: restartIntoInstaller || reopen.asked() });
     } catch (err) {
       console.error("[kotoba] running the update installer failed:", err);
     }
@@ -1161,6 +1200,7 @@ async function shutdown() {
   // the before-quit we cancelled, and Electron then closes the windows but
   // drops this quit -- the process stayed alive with no window.
   await new Promise((r) => setTimeout(r, 0));
+  if (!installing) reopen.run();
   app.quit();
 }
 
@@ -1515,8 +1555,7 @@ const UPDATE_HANDLERS = {
   restart: () => {
     const inst = installer();
     if (!inst.pending()) return false;
-    const args = [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())];
-    if (inst.state().kind === "appimage") relaunchMod.relaunch({ app, args });
+    if (inst.state().kind === "appimage") reopen.ask();
     else restartIntoInstaller = true;
     shutdown();
     return true;
@@ -1583,7 +1622,7 @@ const COMPUTE_HANDLERS = {
     return true;
   },
   restart: () => {
-    relaunchMod.relaunch({ app, args: [...process.argv.slice(1, process.argv.length - OWN_ARGS.length), ...openFilesMod.argsWithoutFiles(OWN_ARGS, process.cwd())] });
+    reopen.ask();
     shutdown();
     return true;
   },
@@ -1640,6 +1679,8 @@ if (!app.requestSingleInstanceLock({ files: launchFiles })) {
   openFiles.add(launchFiles);
   app.on("second-instance", (_event, _argv, _cwd, /** @type {any} */ data) => {
     const files = data && Array.isArray(data.files) ? data.files.filter((f) => typeof f === "string") : [];
+    // Still stopping: this Kotoba can't open anything any more.
+    if (quitting) return reopen.ask(files);
     openFiles.add(files);
     const win = currentWindow();
     if (win) {

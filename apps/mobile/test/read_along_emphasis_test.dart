@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/logic/read_along.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
@@ -326,16 +327,27 @@ void main() {
 
   group('the view', () {
     // Italic starts in the middle of a word and of the second sentence.
-    const text = 'Down she went. Curiouser and curiouser! cried Alice.';
+    const text_ = 'Down she went. Curiouser and curiouser! cried Alice.';
 
     Future<(PlayerController, FakeBackend)> open(
       WidgetTester tester, {
       List<BookEmphasis> emphasis = const [],
       List<ChunkWord> words = const [],
+      String text = text_,
+      String? language,
     }) async {
       SharedPreferences.setMockInitialValues({});
       final backend = FakeBackend()..duration = const Duration(seconds: 10);
       final c = PlayerController(
+        knownDoc: DocSummary(
+          id: 'd1',
+          title: 'T',
+          filename: 't.epub',
+          format: 'epub',
+          status: 'ready',
+          hasCover: false,
+          language: language,
+        ),
         download: Download(
           exportId: 'e1',
           docId: 'd1',
@@ -372,6 +384,7 @@ void main() {
       return (c, backend);
     }
 
+    const text = text_;
     final curious = BookEmphasis(19, 28, text.substring(19, 28), bold: false);
 
     List<(String, TextStyle?)> pieces(WidgetTester tester) {
@@ -437,6 +450,46 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         expect(c.positionMs, closeTo(want, 1), reason: 'letter $at');
       }
+    });
+
+    testWidgets('a Hebrew book runs from right to left', (tester) async {
+      const hebrew = 'זה הכלב. Hello there. הוא רץ!';
+      final (_, b) = await open(
+        tester,
+        text: hebrew,
+        language: 'he-IL',
+        words: const [ChunkWord(0, 3, 0, 2), ChunkWord(3, 10, 3, 7)],
+      );
+      b.emitPosition(1000);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump();
+      }
+      final rt = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.textContaining('הכלב'),
+          matching: find.byType(RichText),
+        ),
+      );
+      Rect at(int i) => rt
+          .getBoxesForSelection(
+            TextSelection(baseOffset: i, extentOffset: i + 1),
+          )
+          .single
+          .toRect();
+      final end = at(hebrew.length - 1);
+      expect(at(0).right, closeTo(rt.size.width, 1));
+      expect(at(hebrew.indexOf('Hello')).right, lessThan(at(0).left));
+      expect(end.right, lessThan(at(hebrew.length - 2).right));
+      // The highlight is behind the words, not at the left of the page.
+      final painter =
+          tester
+                  .widget<CustomPaint>(
+                    find.byKey(const Key('sentence-highlight')),
+                  )
+                  .painter!
+              as HighlightPainter;
+      expect(painter.word.single.right, closeTo(rt.size.width, 1));
+      expect(painter.sentence.first.right, closeTo(rt.size.width, 1));
     });
 
     testWidgets('sentence and word highlight are one shape per line', (

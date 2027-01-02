@@ -58,7 +58,7 @@ from .epub_reader import (
 )
 from .generated_book import CODE_CLASS
 from .extract import Box, Line, Page, RawDocument, Span
-from .language import cjk_chapter, join_lines
+from .language import cjk_chapter, join_lines, one_line
 from .metadata import epub_series
 
 _log = logging.getLogger(__name__)
@@ -1084,9 +1084,34 @@ class _Stylesheets:
         return self._sheets[key]
 
 
+_UNSHOWN_TAGS = (
+    "script", "style", "template",
+    *(f"{prefix}{tag}" for prefix in ("", "m:", "mml:") for tag in ("annotation", "annotation-xml")),
+)
+
+
+def _drop_unshown(body) -> None:
+    """Take out what is in the file but not in the book: comments, processing
+    instructions, scripts, styles, templates, and the source of a formula
+    (its LaTeX, which pandoc puts beside the formula itself). Only here, as KOReader's positions
+    (``koreader_sidecar.py``) count the text nodes on both sides of a comment."""
+    for el in list(body.iter(*_UNSHOWN_TAGS, etree.Comment, etree.ProcessingInstruction)):
+        # The HTML parser also makes a comment of a CDATA section, which is text.
+        if el.getparent() is not None and not (el.text or "").startswith("[CDATA["):
+            el.drop_tree()
+
+
+def _mark_hidden(body, sheet: Stylesheet) -> None:
+    """Give what the book's stylesheets hide the ``hidden`` attribute, which
+    `_is_hidden` looks at."""
+    for el in body.iterdescendants():
+        if sheet.hides(el):
+            el.set("hidden", "")
+
+
 def _first_metadata(book: AnyBook, name: str) -> str:
     values = book.metadata_values(name)
-    return (values[0] or "").strip() if values else ""
+    return one_line(values[0] or "") if values else ""
 
 
 def _promote_cjk_chapters(pages: list[Page], toc: list[tuple[int, str, int]]) -> list[tuple[int, str, int]]:
@@ -1153,6 +1178,8 @@ def extract_epub(path: str | Path) -> RawDocument:
             state.y = 0.0
             if body is not None:
                 state.sheet = sheets.for_document(root, item.path)
+                _drop_unshown(body)
+                _mark_hidden(body, state.sheet)
                 _walk_element(body, boxes, state, book, item.path)
                 mark_credit_boxes(boxes)
             pages.append(Page(page_number=i, width=1000.0, height=1000.0, boxes=boxes))
@@ -1160,7 +1187,7 @@ def extract_epub(path: str | Path) -> RawDocument:
         toc_anchors: dict = {}
         toc = _promote_cjk_chapters(pages, _flatten_toc(book.toc, file_to_page, toc_anchors=toc_anchors))
 
-        authors = [v.strip() for v in book.metadata_values("creator") if v]
+        authors = [one_line(v) for v in book.metadata_values("creator") if v]
         metadata = {
             "format": "epub",
             "title": _first_metadata(book, "title"),

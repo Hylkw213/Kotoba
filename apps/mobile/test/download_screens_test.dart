@@ -137,6 +137,28 @@ void main() {
     await t.pump(const Duration(seconds: 30));
   }
 
+  for (final (size, scale) in const [
+    (Size(740, 360), 1.0),
+    (Size(360, 640), 2.0),
+  ]) {
+    testWidgets('with nothing in it, its button is in reach at $size, text '
+        'x$scale', (t) async {
+      final (d, _) = await deps(t, docs: [doc('a')]);
+      t.view
+        ..devicePixelRatio = 1
+        ..physicalSize = size;
+      t.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await show(t, d, kDownloadsTab);
+      expect(t.takeException(), isNull); // no overflow
+      final button = find.text('Get books from your computer');
+      await t.ensureVisible(button);
+      await t.pump();
+      expect(button.hitTestable(), findsOneWidget);
+      await end(t, d);
+    });
+  }
+
   testWidgets('out of reach, nothing says it is downloading', (t) async {
     final (d, _) = await deps(
       t,

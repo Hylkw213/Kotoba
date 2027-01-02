@@ -107,16 +107,19 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
       store: BookmarkStore(prefs),
       api: () => app.isConnected ? app.api : null,
       onTransportError: app.noteTransportError,
+      onPhone: downloads.library.contains,
     ),
     listening: ListeningRepository(
       store: ListeningStore(prefs),
       api: () => app.isConnected ? app.api : null,
       onTransportError: app.noteTransportError,
+      onPhone: downloads.library.contains,
     ),
     downloadsFor: (docId) => [
       for (final d in downloads.downloads)
         if (d.docId == docId) d,
     ],
+    onPhone: downloads.library.contains,
   )..attachLifecycle();
   // The place in the book was saved in the old voice's seconds.
   downloads.onNewVoice = (docId) =>
@@ -130,7 +133,7 @@ Future<void> runKotoba({CredentialStore? credentialStore}) async {
     app: app,
     player: player,
     resendState: player.nowPlaying.onConnected,
-    onBookmarksChanged: () => unawaited(player.bookmarks?.sync()),
+    onBookmarksChanged: player.onBookmarksChanged,
     onReferenceChanged: player.referenceChanged,
     onLearningChanged: () {
       player.refreshLearning();

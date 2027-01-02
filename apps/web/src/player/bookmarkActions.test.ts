@@ -59,6 +59,17 @@ describe("toggleBookmarkAtCurrentSpot", () => {
     expect(api.deleteBookmark).not.toHaveBeenCalled();
   });
 
+  it("says so when a bookmark can't be saved or removed", async () => {
+    useReaderStore.setState({ notice: null });
+    api.createBookmark.mockRejectedValueOnce(new Error("gone"));
+    expect(await toggleBookmarkAtCurrentSpot(rt)).toBeNull();
+    expect(useReaderStore.getState().notice).toBe("Couldn't save the bookmark. Try again.");
+    useBookmarksStore.setState({ items: [bm("a", "s2")] });
+    api.deleteBookmark.mockRejectedValueOnce(new Error("gone"));
+    await toggleBookmarkAtCurrentSpot(rt);
+    expect(useReaderStore.getState().notice).toBe("Couldn't remove the bookmark. Try again.");
+  });
+
   it("does nothing when there is no current sentence", async () => {
     useAudioStore.setState({ currentSentenceId: null });
     expect(await toggleBookmarkAtCurrentSpot(rt)).toBeNull();

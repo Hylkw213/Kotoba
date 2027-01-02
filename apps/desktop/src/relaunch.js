@@ -1,5 +1,5 @@
-// Starting Kotoba again after it quit: "Restart to update" and "Restart" for
-// another speech engine.
+// Starting Kotoba again after it quit: "Restart to update", "Restart" for
+// another speech engine, and opening it while it is still stopping.
 //
 // Electron's app.relaunch() doesn't work from an AppImage: its helper runs
 // from the AppImage's own mount, which goes away together with Kotoba, before
@@ -81,4 +81,25 @@ function relaunch({ app, args, env = process.env, pid = process.pid, fds = undef
   fs.closeSync(nothing);
 }
 
-module.exports = { relaunch, cleanEnv, inheritedFds };
+/**
+ * Whether Kotoba opens again once it has stopped, and with which files.
+ * @param {(files: string[]) => void} start
+ */
+function createReopen(start) {
+  /** @type {Set<string> | null} */
+  let files = null;
+  return {
+    /** @param {string[]} [more] */
+    ask(more = []) {
+      files = new Set([...(files || []), ...more]);
+    },
+    asked: () => files !== null,
+    // Once, however often it was asked for.
+    run() {
+      if (files) start([...files]);
+      files = null;
+    },
+  };
+}
+
+module.exports = { relaunch, createReopen, cleanEnv, inheritedFds };

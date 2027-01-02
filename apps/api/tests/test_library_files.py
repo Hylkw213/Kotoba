@@ -665,6 +665,7 @@ async def test_a_new_folders_collections_wait_for_its_books(on, monkeypatch, why
                 pass
         assert on.read("collections") == {"collections": {"A": ["new.epub", X]}}
     await on.client.post("/api/library/sync")
+    await _wait_until_all_ready(on.client)  # a turn may do nothing while a book is read in
     await on.turn()
     assert await on.collections() == {"A": ["new.epub", X]}
     assert on.read("status")["problems"] == []

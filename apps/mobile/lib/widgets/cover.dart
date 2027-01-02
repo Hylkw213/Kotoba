@@ -6,6 +6,7 @@ import '../deps.dart';
 import '../protocol/models.dart';
 import '../state/local_books.dart';
 import '../theme/tokens.dart';
+import '../ui/ui.dart';
 
 /// Cover bytes by doc id, least recently used first; at most
 /// [_coverCacheMax] bytes are kept (a big library would otherwise keep
@@ -167,7 +168,7 @@ class CoverImage extends StatelessWidget {
                         context,
                       ).clamp(maxScaleFactor: 1.3),
                       text: TextSpan(
-                        text: title!.trim(),
+                        text: ownDirection(title!.trim()),
                         style: Theme.of(context).textTheme.titleSmall?.copyWith(
                           color: cs.onSurfaceVariant,
                           fontWeight: FontWeight.w600,

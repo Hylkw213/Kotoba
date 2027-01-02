@@ -11,8 +11,7 @@
 # this builds a clean, committed version:
 #   1. `git fetch origin`, then check the ref out (detached) in a build
 #      checkout of its own, ~/.cache/kotoba-build/checkout -- a git
-#      worktree of this repo, kept between runs so node_modules and npm's
-#      cache make the next build fast.
+#      worktree of this repo, kept between runs.
 #   2. Nothing to do when that commit is already the installed one
 #      (~/.cache/kotoba-build/installed records it).
 #   3. If Kotoba is open, close it (the same clean stop as closing its
@@ -33,7 +32,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --force) FORCE=1 ;;
         --no-install) INSTALL=0 ;;
-        -h|--help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
         *) REF="$1" ;;
     esac

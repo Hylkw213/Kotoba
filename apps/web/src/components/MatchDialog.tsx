@@ -57,7 +57,7 @@ export function MatchDialog({ sentenceIds }: { sentenceIds: string[] }) {
   return (
     <Modal title="Correct the translation" className="match-dialog" onClose={close}>
       <div className="edition-body">
-        <blockquote className="bookmark-quote">{text && sentenceIds.map((id) => sentencePlace(text, id)?.text).join(" ")}</blockquote>
+        <blockquote className="bookmark-quote" dir="auto">{text && sentenceIds.map((id) => sentencePlace(text, id)?.text).join(" ")}</blockquote>
         <Hint>Tick what belongs to it, or nothing when the other edition leaves it out.</Hint>
         {failed && <ErrorText>The other edition couldn't be loaded.</ErrorText>}
         {theirs && range && (
@@ -80,7 +80,7 @@ export function MatchDialog({ sentenceIds }: { sentenceIds: string[] }) {
                     })
                   }
                 />
-                <span>{s.text}</span>
+                <span dir="auto">{s.text}</span>
               </label>
             ))}
             {to < theirs.length && (

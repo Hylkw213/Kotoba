@@ -188,8 +188,8 @@ export function NowPlayingBar({
   );
   const titleEl = (
     <>
-      {state.title ?? "Untitled"}
-      {!compact && state.chapter_title && <span className="now-playing-chapter"> · {state.chapter_title}</span>}
+      <bdi>{state.title ?? "Untitled"}</bdi>
+      {!compact && state.chapter_title && <span className="now-playing-chapter"> · <bdi>{state.chapter_title}</bdi></span>}
     </>
   );
 

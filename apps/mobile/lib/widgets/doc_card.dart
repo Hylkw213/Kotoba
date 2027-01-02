@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../logic/history.dart';
 import '../logic/library_view.dart' show seriesLabel;
 import '../protocol/models.dart';
+import '../ui/ui.dart';
 import '../theme/tokens.dart';
 import 'cover.dart';
 
@@ -153,7 +154,7 @@ class DocCard extends StatelessWidget {
             ),
             const SizedBox(height: Space.s4),
             Text(
-              doc.title,
+              ownDirection(doc.title),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall,

@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from textpipe.normalize import REREAD_RE, map_norm_to_src, normalize
+from textpipe.normalize import REREAD_RE, map_norm_to_src, normalize, reads_otherwise
 
 
 def test_year_to_words():
@@ -368,6 +368,10 @@ def test_span_tiling_holds_for_new_patterns():
         ("c. 1250", "circa twelve fifty"),
         ("1200 AD", "twelve hundred AD"),
         ("since 1100.", "since eleven hundred."),
+        ("from 1066 to 1087", "from ten sixty-six to ten eighty-seven"),
+        ("in 1204 and 1261.", "in twelve oh four and twelve sixty-one."),
+        ("William (r. 1066\u20131087)", "William (r. ten sixty-six to ten eighty-seven)"),
+        ("he paid 1200 to 1300 men", "he paid one thousand, two hundred to one thousand, three hundred men"),
         ("1984", "nineteen eighty-four"),
         ("2024", "twenty twenty-four"),
         ("2005", "two thousand and five"),
@@ -378,6 +382,37 @@ def test_span_tiling_holds_for_new_patterns():
 )
 def test_year_and_decade_reading(src, expected):
     assert normalize(src).text == expected
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("at 10.30 p.m. sharp", "at ten thirty p m sharp"),
+        ("at 7.45am", "at seven forty-five a m"),
+        ("at 8.05 P.M.", "at eight oh five p m."),
+        ("It left at 7.45 a.m. Nobody came.", "It left at seven forty-five a m. Nobody came."),
+        ("It left at 7:45 a.m. Nobody came.", "It left at seven forty-five a m. Nobody came."),
+        ("It left at 7:45 a.m.", "It left at seven forty-five a m."),
+        # A capital, but the sentence goes on.
+        ("It fell at 8:15 a.m. Monday.", "It fell at eight fifteen a m Monday."),
+        ("Call by 10.30 p.m. Eastern time.", "Call by ten thirty p m Eastern time."),
+        ("He slept. At 9:15 a.m. Poirot rang.", "He slept. At nine fifteen a m Poirot rang."),
+        ("from 9.30 to 10.30 p.m.", "from nine thirty to ten thirty p m."),
+        ("9.30–11 pm", "nine thirty to eleven pm"),
+        ("10.30 metres", "ten point three zero metres"),
+        ("$7.45 a.m. fare", "seven dollars and forty-five cents a.m. fare"),
+        ("10.75 pm", "ten point seven five pm"),
+    ],
+)
+def test_time_written_with_a_dot(src, expected):
+    nt = normalize(src)
+    assert nt.text == expected
+    assert "".join(src[s:e] for _, _, s, e in nt.spans) == src
+
+
+@pytest.mark.parametrize("src", ["at 10.30 p.m.", "from 9.30 to 11 pm", "9.30 and 11 pm", "9.30–11 pm", "from 1066 to 1087", "(r. 1066)"])
+def test_a_book_with_a_time_or_range_of_years_is_read_again(src):
+    assert reads_otherwise(src, "en")
 
 
 @pytest.mark.parametrize(
@@ -454,6 +489,13 @@ from textpipe.normalize import fix_regnal_numerals  # noqa: E402
         ("Part IV", "Part Four"),
         ("Chapter X", "Chapter Ten"),
         ("Alexander XXV", "Alexander the Twenty-fifth"),
+        ("CHAPTER XXX.", "CHAPTER Thirty."),
+        ("Chapter XLI", "Chapter Forty-one"),
+        ("CHAPTER L. The End", "CHAPTER Fifty. The End"),
+        ("Chapter XCIX", "Chapter Ninety-nine"),
+        ("Chapter CXXXV", "Chapter One hundred and thirty-five"),
+        ("Canto XXXIV", "Canto Thirty-four"),
+        ("Super Bowl LIV", "Super Bowl Fifty-four"),
     ],
 )
 def test_regnal_numerals(src, expected):
@@ -472,7 +514,17 @@ def test_regnal_numerals(src, expected):
         "II",
         "He said II was enough.",
         "Henry VIIIth",
-        "Henry XXXI",  # beyond XXX
+        "Henry XXXI",  # beyond XXIX
+        "Agent XXX",
+        "Chapter C",
+        "Section L",
+        "Vitamin C",
+        "Category XXX",
+        "Class CC",
+        "Exhibit CC",
+        "Appendix CC",
+        "An XL shirt and a CD",
+        "Louis L'Amour",
         "Henry IIII",
         "Ali I know",  # "I" followed by a lower-case word
         "Henry V",  # lone V: ambiguous
@@ -482,6 +534,10 @@ def test_regnal_numerals(src, expected):
 def test_regnal_false_positives(src):
     assert normalize(src).text == src
     assert fix_regnal_numerals(src) == src
+
+
+def test_abbreviated_chapter_from_forty_on():
+    assert normalize("See ch. XLI and vol. XL.").text == "See chapter Forty-one and volume Forty."
 
 
 def test_regnal_spans_still_tile():
@@ -495,6 +551,113 @@ def test_regnal_spans_still_tile():
 def test_fix_regnal_is_idempotent():
     once = fix_regnal_numerals("Henry VIII and Chapter II")
     assert fix_regnal_numerals(once) == once
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("open 2:30-3 p.m. and 7:20-8", "open two thirty to three p.m. and seven twenty to eight"),
+        ("10:30-12:15", "ten thirty to twelve fifteen"),
+        ("5.50-6 pm", "five fifty to six pm"),
+        ("Genesis 1:20-2", "Genesis one twenty to two"),
+        ("They won 20-5.", "They won twenty to five."),
+        ("rows 5-10", "rows five-ten"),
+        ("3.50-6", "three point five zero-six"),
+    ],
+)
+def test_a_hyphen_does_not_make_another_number_of_two(src, expected):
+    nt = normalize(src)
+    assert nt.text == expected
+    assert "".join(src[s:e] for _, _, s, e in nt.spans) == src
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("See Chapters II and III, and Books II, III or IV.", "See Chapters Two and Three, and Books Two, Three or Four."),
+        ("World Wars I and II", "World Wars One and Two"),
+        ("Vols. II and III", "Volumes Two and Three"),
+        ("Chapters V and X", "Chapters Five and Ten"),
+        ("Edward II and III", "Edward the Second and the Third"),
+        ("Letter II arrived.", "Letter Two arrived."),
+        ("LETTER X", "LETTER Ten"),
+        ("Stave I", "Stave One"),
+        ("Psalm XXIII", "Psalm Twenty-three"),
+        ("Psalm CXIX", "Psalm One hundred and nineteen"),
+        ("in chapter I, type I errors", "in chapter One, type One errors"),
+    ],
+)
+def test_numerals_of_parts_of_a_book(src, expected):
+    assert normalize(src).text == expected
+    assert reads_otherwise(src, "en")
+    assert normalize(expected).text == expected
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        "For my part I declare I never think of it.",
+        "For my part I, like you, hate it. The book I've read and the part I’d like.",
+        "That is the book I read at the table I like, before the war I was in.",
+        "Letters I sent and Books I read.",
+        "The lesson I learned.",
+        "the letter X marks",
+        "He wrote the letter II on it.",
+        "Groups X and Y",
+        "Malcolm X and V",
+    ],
+)
+def test_the_word_i_and_letters_after_a_part_of_a_book(src):
+    assert normalize(src).text == src
+    assert fix_regnal_numerals(src) == src
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("Stage I lung cancer, or stage I lung cancer.", "Stage One lung cancer, or stage One lung cancer."),
+        ("a phase I clinical trial", "a phase One clinical trial"),
+        ("type I collagen", "type One collagen"),
+        ("patients of class I and II", "patients of class One and Two"),
+        ("In part I we saw", "In part One we saw"),
+        ("In chapter I the author", "In chapter One the author"),
+        ("from chapter I to chapter V", "from chapter One to chapter Five"),
+        ("At this stage I think so.", "At this stage I think so."),
+        ("the class I missed", "the class I missed"),
+        ("the last stage I took a horse", "the last stage I took a horse"),
+    ],
+)
+def test_a_numeral_i_before_a_small_letter(src, expected):
+    assert normalize(src).text == expected
+
+
+@pytest.mark.parametrize(
+    "src,expected",
+    [
+        ("Between 1066 and 1087 the king ruled.", "Between ten sixty-six and ten eighty-seven the king ruled."),
+        ("in Paris between 1320 and 1350.", "in Paris between thirteen twenty and thirteen fifty."),
+        ("between 1450 and 1520 the", "between fourteen fifty and fifteen twenty the"),
+        ("On 30 May 1431 she", "On thirty May fourteen thirty-one she"),
+        ("May 30, 1431", "May thirty, fourteen thirty-one"),
+        ("By 1348 the plague", "By thirteen forty-eight the plague"),
+        ("(1343\u20131400)", "(thirteen forty-three to fourteen hundred)"),
+        ("(1452\u20131519)", "(fourteen fifty-two to fifteen nineteen)"),
+        ("(c. 1091-1153)", "(circa ten ninety-one to eleven fifty-three)"),
+        ("(b. 1265, d. 1321)", "(b. twelve sixty-five, d. thirteen twenty-one)"),
+        ("(born 1265; died 1321)", "(born twelve sixty-five; died thirteen twenty-one)"),
+        # Amounts.
+        ("between 1000 and 1200 men", "between one thousand and one thousand, two hundred men"),
+        ("between 1100 and 1200.", "between one thousand, one hundred and one thousand, two hundred."),
+        ("increased by 1200.", "increased by one thousand, two hundred."),
+        ("after 1200 yards", "after one thousand, two hundred yards"),
+        ("(1200\u20131400 words)", "(one thousand, two hundred to one thousand, four hundred words)"),
+    ],
+)
+def test_years_before_1500_by_what_is_around_them(src, expected):
+    nt = normalize(src)
+    assert nt.text == expected
+    assert "".join(src[s:e] for _, _, s, e in nt.spans) == src
+    assert reads_otherwise(src, "en")
 
 
 # --- dashes -----------------------------------------------------------------
@@ -653,6 +816,9 @@ def test_the_voice_gets_ascii_marks_for_full_width_ones():
         ("version 2.0.1.", "version two point zero point one."),
         ("on 5.1.2020", "on five point one point twenty twenty"),
         ("at .05 of", "at point zero five of"),
+        # The zeros at the end too: section 2.10 isn't section 2.1.
+        ("Section 2.10, not 2.1", "Section two point one zero, not two point one"),
+        ("Python 3.10 and v2.20", "Python three point one zero and v two point two zero"),
         ("the 1,234th", "the one thousand, two hundred and thirty-fourth"),
         # Streets and saints.
         ("Main St. is long", "Main Street is long"),
@@ -718,3 +884,7 @@ def test_the_new_number_rules_are_english_only():
     src = "2½ tazas, -5 °C, 2.0.1, 10⁶, £5"
     assert normalize(src, "de").text == src
     assert normalize(src, "ja").text == src
+
+
+def test_an_eighth_in_a_mixed_number():
+    assert normalize("2 1/8 inches, 3 1/4 inches").text == "two and an eighth inches, three and a fourth inches"

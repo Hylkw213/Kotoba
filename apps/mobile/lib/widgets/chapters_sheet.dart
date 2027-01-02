@@ -252,7 +252,7 @@ class _ChaptersSheetState extends State<_ChaptersSheet> {
       if (!_selected.remove(c.id)) _selected.add(c.id);
     }),
     title: Text(
-      '${c.position}. ${c.title}',
+      '${c.position}. ${ownDirection(c.title)}',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
     ),

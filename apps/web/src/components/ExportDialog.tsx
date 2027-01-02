@@ -6,6 +6,7 @@ import { voiceNames } from "../store/recordings";
 import * as api from "../api/client";
 import { docEventsUrl, subscribeToEvents } from "../api/sse";
 import { exportChapters } from "../lib/exportChapters";
+import { errorMessage } from "../lib/useAsyncAction";
 import { formatChapterLength } from "./chapterLengths";
 import { ExportsPanel } from "./ExportsPanel";
 import type { ExportListItem } from "../api/exports";
@@ -30,7 +31,7 @@ import { Button, ButtonLink, Checkbox, ErrorText, Modal, ModalFooter, SegmentedC
  * cancelled row is newest (`items` is already ordered newest-first by
  * `GET /api/docs/{id}/exports`). Ignores `failed`/`missing` rows: those
  * aren't "already there" in any useful sense, so the normal Export button
- * stays available. */
+ * stays available. So do `outdated` ones: the book reads differently now. */
 export function findMatchingExport(
   items: ExportListItem[],
   settings: {
@@ -47,6 +48,7 @@ export function findMatchingExport(
   const candidates = items.filter(
     (i) =>
       i.format === settings.format &&
+      !i.outdated &&
       i.include_skippable === settings.includeSkippable &&
       i.engine_id === settings.engineId &&
       i.voice_id === settings.voiceId &&
@@ -209,7 +211,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
       const initial = await api.getJob(job_id);
       setJob(initial);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(errorMessage(err));
     } finally {
       setStarting(false);
     }
@@ -326,7 +328,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
                     <label>
                       <Checkbox checked={!deselected.has(c.id)} onChange={() => toggleChapter(c.id)} />
                       <span className="export-chapters-title">
-                        {c.position}. {c.title || "Untitled"}
+                        {c.position}. <bdi>{c.title || "Untitled"}</bdi>
                       </span>
                       <span className="export-chapters-length">{formatChapterLength(c.seconds)}</span>
                     </label>

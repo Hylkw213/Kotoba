@@ -13,10 +13,9 @@ Future<void> showBookmarkNoteSheet(
   BookmarkRepository repo,
   PhoneBookmark bookmark,
 ) {
-  return showSheet<void>(
+  return showFormSheet<void>(
     context,
-    safeArea: false,
-    builder: (ctx) => _NoteSheet(repo: repo, bookmark: bookmark),
+    _NoteSheet(repo: repo, bookmark: bookmark),
   );
 }
 
@@ -44,12 +43,7 @@ class _NoteSheetState extends State<_NoteSheet> {
     final theme = Theme.of(context);
     final b = widget.bookmark;
     return Padding(
-      padding: EdgeInsets.fromLTRB(
-        Space.s7,
-        0,
-        Space.s7,
-        Space.s7 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+      padding: const EdgeInsets.fromLTRB(Space.s7, 0, Space.s7, Space.s7),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,7 +52,7 @@ class _NoteSheetState extends State<_NoteSheet> {
             Padding(
               padding: const EdgeInsets.only(bottom: Space.s6),
               child: Text(
-                b.quote,
+                ownDirection(b.quote),
                 key: const Key('note-quote'),
                 maxLines: 4,
                 overflow: TextOverflow.ellipsis,

@@ -1,11 +1,13 @@
 """Which text of an EPUB is italic or bold: the HTML tags, inline ``style``
-attributes, and the simple rules of the book's stylesheets.
+attributes, and the simple rules of the book's stylesheets. Also which
+elements those stylesheets hide.
 
-Only ``font-style`` and ``font-weight`` are read, and only rules for a tag
+Only ``font-style``, ``font-weight``, ``display`` and ``visibility`` are read, and only rules for a tag
 and/or classes (``i``, ``.italic``, ``span.calibre3``) -- which is how books
 and their converters write them. Rules with combinators, ids, attributes or
 pseudo-classes, and everything inside an at-rule (``@media``), are ignored:
-missing some emphasis is better than making a whole chapter italic.
+missing some emphasis is better than making a whole chapter italic. What one
+of those might show again is not hidden.
 
 A style is a small int, ``ITALIC | BOLD``. Text carries one per character
 (``bytes``, as long as the text), or ``None`` for text without any.
@@ -18,6 +20,9 @@ from collections.abc import Iterable
 
 ITALIC = 1
 BOLD = 2
+# Not styles of text: for `Stylesheet.hides`.
+_NO_DISPLAY = 4
+_INVISIBLE = 8
 _NAMES = ((ITALIC, "italic"), (BOLD, "bold"))
 
 # What a browser shows without any stylesheet.
@@ -29,6 +34,8 @@ _TAG_STYLES = {
 # More than any real stylesheet; the rest is not looked at.
 MAX_CSS_CHARS = 1_000_000
 
+_COMBINATOR_RE = re.compile(r"[\s>+~]+")
+_PSEUDO_ELEMENT_RE = re.compile(r"::|:(?:before|after|first-l)", re.IGNORECASE)
 _SELECTOR_RE = re.compile(r"([a-zA-Z][\w-]*|\*)?((?:\.[\w-]+)*)")
 
 # (bits it decides, their values)
@@ -41,11 +48,15 @@ def _parse_declarations(text: str) -> _Change:
     for declaration in text.split(";"):
         name, _, val = declaration.partition(":")
         name = name.strip().lower()
-        if name not in ("font-style", "font-weight", "font"):
+        if name not in ("font-style", "font-weight", "font", "display", "visibility"):
             continue
         words = val.lower().replace("!important", " ").split()
         if not words or words[0] in ("inherit", "unset"):
             continue
+        if name in ("display", "visibility"):
+            bit = _NO_DISPLAY if name == "display" else _INVISIBLE
+            mask |= bit
+            value = value & ~bit | (bit if words[0] in ("none", "hidden") else 0)
         if name == "font":  # shorthand: resets what it doesn't name
             # The family comes last and may be called anything ("Foo Bold").
             size = next((i for i, w in enumerate(words) if w[0].isdigit() and not w.isdigit()), len(words))
@@ -104,6 +115,9 @@ class Stylesheet:
         # Last class of the selector, or else its tag -> its rules, as
         # ((specificity, position), tag or "", classes, change).
         self._rules: dict[str, list[tuple[tuple[int, int, int], str, frozenset[str], _Change]]] = {}
+        # Tag or "", and classes, of what a rule that isn't simple shows.
+        self._shown: list[tuple[str, frozenset[str]]] = []
+        self._hides = False
         n = 0
         for css in sources:
             for selectors, declarations in _rules(_strip_comments(css[:MAX_CSS_CHARS])):
@@ -112,6 +126,8 @@ class Stylesheet:
                     continue
                 for selector in selectors.split(","):
                     m = _SELECTOR_RE.fullmatch(selector.strip())
+                    if not m:
+                        self._note_shown(selector.strip(), change)
                     if not m or not m.group(0):
                         continue
                     tag = (m.group(1) or "").lower()
@@ -124,6 +140,43 @@ class Stylesheet:
                     key = f".{classes[-1]}" if classes else tag
                     rule = ((len(classes), 1 if tag else 0, n), tag, frozenset(classes), change)
                     self._rules.setdefault(key, []).append(rule)
+                    self._hides = self._hides or bool(change[1] & (_NO_DISPLAY | _INVISIBLE))
+
+    def _note_shown(self, selector: str, change: _Change) -> None:
+        mask, value = change
+        if not mask & ~value & (_NO_DISPLAY | _INVISIBLE) or _PSEUDO_ELEMENT_RE.search(selector):
+            return
+        m = _SELECTOR_RE.match(_COMBINATOR_RE.split(selector)[-1])
+        if m:
+            tag = (m.group(1) or "").lower().replace("*", "")
+            self._shown.append((tag, frozenset(c for c in m.group(2).split(".") if c)))
+
+    def _changes(self, el, tag: str) -> list[_Change]:
+        """What the rules for ``el`` and its own ``style`` decide, in order."""
+        out: list[_Change] = []
+        if self._rules:
+            matches = list(self._rules.get(tag, ()))
+            classes = (el.get("class") or "").split()
+            for c in classes:
+                matches += [r for r in self._rules.get(f".{c}", ()) if r[1] in ("", tag) and r[2].issubset(classes)]
+            out = [r[3] for r in sorted(matches, key=lambda r: r[0])]
+        inline = el.get("style")
+        if inline:
+            out.append(_parse_declarations(inline))
+        return out
+
+    def hides(self, el) -> bool:
+        """Whether a rule of the stylesheets keeps ``el`` from being shown."""
+        tag = el.tag
+        if not self._hides or not isinstance(tag, str):
+            return False
+        state = 0
+        for mask, value in self._changes(el, tag):
+            state = state & ~mask | value
+        if not state & (_NO_DISPLAY | _INVISIBLE):
+            return False
+        classes = (el.get("class") or "").split()
+        return not any(t in ("", tag) and c.issubset(classes) for t, c in self._shown)
 
     def style_of(self, el, inherited: int) -> int:
         """``el``'s own style, given its parent's."""
@@ -131,18 +184,9 @@ class Stylesheet:
         if not isinstance(tag, str):
             return inherited
         style = inherited | _TAG_STYLES.get(tag, 0)
-        if self._rules:
-            classes = (el.get("class") or "").split()
-            matches = list(self._rules.get(tag, ()))
-            for c in classes:
-                matches += [r for r in self._rules.get(f".{c}", ()) if r[1] in ("", tag) and r[2].issubset(classes)]
-            for _, _, _, (mask, value) in sorted(matches, key=lambda r: r[0]):
-                style = style & ~mask | value
-        inline = el.get("style")
-        if inline:
-            mask, value = _parse_declarations(inline)
+        for mask, value in self._changes(el, tag):
             style = style & ~mask | value
-        return style
+        return style & (ITALIC | BOLD)
 
     def inherited_by(self, el) -> int:
         """The style ``el`` gets from its ancestors."""

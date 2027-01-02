@@ -12,6 +12,7 @@ import asyncio
 import datetime
 import logging
 import math
+import shutil
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -451,6 +452,9 @@ class JobRunner:
             # backoff, so that whoever waits hears it now. Until the voice does
             # fit (`_rearm_too_big`).
             await self._fail(doc_id, chunk_id, engine_id, voice_id, speed, str(exc))
+        except audio_store.MissingProgramError as exc:
+            # The same: until it is installed (`_rearm_missing_program`).
+            await self._fail(doc_id, chunk_id, engine_id, voice_id, speed, str(exc))
         except audio_store.AudioWriteError as exc:
             # Disk full / read-only: not this part's fault (see
             # `record_transient_failure`), so no traceback.
@@ -794,13 +798,26 @@ class JobRunner:
     async def _rearm_too_big(self, engine_id: str) -> bool:
         """Another try for the parts that failed because their voice was too big
         for the graphics card, once it isn't: Kotoba may use more of it now."""
-        s = self._s
-        if not s.engines.fits_now(engine_id):
+        if not self._s.engines.fits_now(engine_id):
             return False
+        return await self._rearm_failed_with(engine_id, EngineTooBigError.LIKE, "the voice fits on the graphics card now")
+
+    async def _rearm_missing_program(self, engine_id: str) -> bool:
+        """Another try for the parts that failed because a program wasn't
+        installed, once it is, also when that was before a restart."""
+        rearmed = False
+        for program, like in audio_store.MissingProgramError.LIKE.items():
+            if shutil.which(program) is not None:
+                rearmed |= await self._rearm_failed_with(engine_id, like, f"{program} is installed now")
+        return rearmed
+
+    async def _rearm_failed_with(self, engine_id: str, like: str, why: str) -> bool:
+        """Makes the parts whose error is `like` this `pending` again."""
+        s = self._s
         rows = list(await s.db.execute_fetchall(
             "SELECT doc_id, chunk_id, voice_id, speed FROM chunk_audio "
             "WHERE engine_id = ? AND status = 'failed' AND error LIKE ?",
-            (engine_id, EngineTooBigError.LIKE),
+            (engine_id, like),
         ))
         for r in rows:
             await audio_store.set_status(
@@ -808,7 +825,7 @@ class JobRunner:
             )
             s.forget_chunk(r["doc_id"], r["chunk_id"])
         if rows:
-            logger.info("engine %r fits on the graphics card now; trying %d part(s) again", engine_id, len(rows))
+            logger.info("engine %r: %s; trying %d part(s) again", engine_id, why, len(rows))
         for doc_id in {r["doc_id"] for r in rows}:
             await s._stuck.notify(doc_id)  # it isn't any more: the Queue page is told the same way
         return bool(rows)
@@ -836,7 +853,7 @@ class JobRunner:
         if not cached or cached.get("availability") in ("unreachable", "error"):
             return False
 
-        if await self._rearm_too_big(engine_id):
+        if await self._rearm_too_big(engine_id) or await self._rearm_missing_program(engine_id):
             return True
 
         cur = await s.db.execute(

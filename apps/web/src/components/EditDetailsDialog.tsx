@@ -10,12 +10,15 @@ import { Button, ErrorText, Modal, ModalFooter, Select, TextInput } from "../ui"
  * book never undoes them. Only fields that changed are sent. */
 export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: () => void }) {
   const save = useReaderStore((s) => s.updateDocumentDetails);
+  // The book as the fields were filled in from it. It can change meanwhile
+  // (read in, edited elsewhere), and that is no change made here.
+  const [opened] = useState(doc);
   const [title, setTitle] = useState(doc.title);
   const [author, setAuthor] = useState(doc.author ?? "");
   const [series, setSeries] = useState(doc.series ?? "");
   const [index, setIndex] = useState(doc.series_index != null ? String(doc.series_index) : "");
   const engines = useReaderStore((s) => s.engines);
-  const savedLanguage = doc.language_override ?? "";
+  const savedLanguage = opened.language_override ?? "";
   const [language, setLanguage] = useState(savedLanguage); // "" = automatic
   const [remake, setRemake] = useState(0); // prepared parts the choice would change
   const [busy, setBusy] = useState(false);
@@ -43,10 +46,10 @@ export function EditDetailsDialog({ doc, onClose }: { doc: Document; onClose: ()
   async function submit(): Promise<void> {
     if (!canSave) return;
     const update: Parameters<typeof save>[1] = {};
-    if (title.trim() !== doc.title) update.title = title.trim();
-    if (author.trim() !== (doc.author ?? "")) update.author = author.trim() || null;
-    if (series.trim() !== (doc.series ?? "")) update.series = series.trim() || null;
-    if (indexNum !== (doc.series_index ?? null)) update.series_index = indexNum;
+    if (title.trim() !== opened.title) update.title = title.trim();
+    if (author.trim() !== (opened.author ?? "")) update.author = author.trim() || null;
+    if (series.trim() !== (opened.series ?? "")) update.series = series.trim() || null;
+    if (indexNum !== (opened.series_index ?? null)) update.series_index = indexNum;
     if (language !== savedLanguage) update.language = language || null;
     if (Object.keys(update).length === 0) {
       onClose();

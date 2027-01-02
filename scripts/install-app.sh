@@ -52,7 +52,9 @@ say "Assembling the app's resources"
 say "Building the app package"
 (
     cd apps/desktop
-    [ -d node_modules ] || npm ci
+    # Also when node_modules is there: update-app.sh keeps it between versions,
+    # and the app would be packaged with the Electron of the first one.
+    npm ci
     rm -rf dist
     npx electron-builder --linux pacman
 )

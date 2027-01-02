@@ -1968,6 +1968,11 @@
             ],
             "title": "Mix Id"
           },
+          "outdated": {
+            "default": false,
+            "title": "Outdated",
+            "type": "boolean"
+          },
           "progress": {
             "default": 0.0,
             "title": "Progress",

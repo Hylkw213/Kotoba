@@ -966,6 +966,29 @@ async def _upload(client, path, name: str, **params) -> httpx.Response:
     )
 
 
+async def test_upload_keeps_a_double_quote_in_the_file_name(client):
+    body = (
+        b'--b\r\nContent-Disposition: form-data; name="file"; filename="The %22Best%22 100%25.txt"\r\n'
+        b"Content-Type: text/plain\r\n\r\nA short book.\r\n--b--\r\n"
+    )
+    res = await client.post("/api/docs", content=body, headers={"content-type": "multipart/form-data; boundary=b"})
+    assert res.status_code == 201
+    assert res.json()["filename"] == 'The "Best" 100%25.txt'
+    doc = await _poll_status(client, res.json()["id"])
+    assert doc["title"] == 'The "Best" 100%25'
+
+
+async def test_upload_reads_a_line_break_in_the_file_name_as_a_space(client):
+    body = (
+        b'--b\r\nContent-Disposition: form-data; name="file"; filename="The%0ABest%0D%0ABook.txt"\r\n'
+        b"Content-Type: text/plain\r\n\r\nA short book.\r\n--b--\r\n"
+    )
+    res = await client.post("/api/docs", content=body, headers={"content-type": "multipart/form-data; boundary=b"})
+    assert res.json()["filename"] == "The Best Book.txt"
+    doc = await _poll_status(client, res.json()["id"])
+    assert doc["title"] == "The Best Book"
+
+
 async def test_upload_reuse_returns_the_book_made_from_the_same_file(client, data_dir):
     """"Open with > Kotoba" (#93): the same file again is the same book,
     whatever it's called now; other uploads still add a copy."""

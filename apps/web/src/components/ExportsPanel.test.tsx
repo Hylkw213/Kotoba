@@ -6,7 +6,7 @@ import * as api from "../api/client";
 import { ExportsPanel, cancelledStageLabel, playbackSpeedLabel, stageLabel } from "./ExportsPanel";
 import type { JobSnapshot } from "../player/useJobProgress";
 
-vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn(), docCoverUrl: (id: string) => `/cover/${id}` }));
+vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn(), createExport: vi.fn(), deleteExport: vi.fn(), docCoverUrl: (id: string) => `/cover/${id}` }));
 vi.mock("../api/sse", () => ({
   docEventsUrl: () => "",
   globalEventsUrl: () => "",
@@ -284,6 +284,20 @@ describe("ExportsPanel delivered export", () => {
     await mountWith({ ...base, delivered_at: "2026-11-12T10:00:00Z", file_present: true });
     expect(container.textContent).not.toContain("On your phone");
     expect(container.querySelector('a[aria-label="Download"]')).not.toBeNull();
+  });
+
+  it.each(["cancelled", "failed"])("a %s export that is started again is replaced, not kept beside the new one", async (status) => {
+    vi.mocked(api.createExport).mockReset().mockResolvedValue({ job_id: "job-10", resumed_from: null });
+    vi.mocked(api.deleteExport).mockReset().mockResolvedValue(undefined);
+    await mountWith({ ...base, status, download_url: null });
+    const again = () => container.querySelector<HTMLButtonElement>(".exports-item-retry")!;
+    await act(async () => again().click());
+    expect(api.createExport).toHaveBeenCalledOnce();
+    expect(vi.mocked(api.deleteExport).mock.calls).toEqual([["job-9"]]);
+
+    vi.mocked(api.createExport).mockRejectedValue(new Error("gone"));
+    await act(async () => again().click());
+    expect(api.deleteExport).toHaveBeenCalledOnce(); // not started: the old one stays
   });
 
   it("asks before cancelling a running export (inline confirm, shows progress)", async () => {

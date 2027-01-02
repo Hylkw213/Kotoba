@@ -56,17 +56,24 @@ function createOverlay({ dir, fs, now = Date.now }) {
       console.error("[kotoba] overlay write failed:", err.message);
     }
   };
+  let stopped = false;
   return {
     file,
     // Returns true if something was written.
     set(raw) {
       const state = sanitize(raw);
-      if (!state) return false;
+      if (!state || stopped) return false;
       write(state);
       return true;
     },
     hide() {
       write({ visible: false, text: "", title: "", prev: "", wordStart: -1, wordEnd: -1 });
+    },
+    // Kotoba quits: hidden for good, as the page reads on until the processes
+    // have stopped.
+    stop() {
+      stopped = true;
+      this.hide();
     },
   };
 }

@@ -116,6 +116,20 @@ describe("QueueTab", () => {
     container.remove();
   });
 
+  it("loads the books again when it opens, for those that finished meanwhile", async () => {
+    h.state.libraryLoaded = true;
+    await mount();
+    await rerender();
+    expect(h.state.loadLibrary).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't load the books a second time while the app still does", async () => {
+    await mount();
+    h.state.libraryLoaded = true;
+    await rerender();
+    expect(h.state.loadLibrary).not.toHaveBeenCalled();
+  });
+
   it("shows the empty state and Choose books fires the select event after navigating", async () => {
     vi.useFakeTimers();
     try {

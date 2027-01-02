@@ -73,7 +73,7 @@ export interface PlayerApi {
    * reachable again). Called automatically when the doc's engine reports
    * `ready`/reachable again or a `chunk.ready` SSE event arrives, and from
    * `PlayerBar`'s "Retry" button. A no-op if nothing has failed. */
-  retryFailed: () => void;
+  retryFailed: () => Promise<void>;
   isBlockSkipped: (blockId: string) => boolean;
   wordsForChunk: (chunkId: string) => WordTiming[] | undefined;
   timingSourceForChunk: (chunkId: string) => TimingSource | undefined;
@@ -88,6 +88,9 @@ export interface PlayerApi {
    * fade). Applied to the engine only: never stored or persisted, so
    * `setFadeGain(1)` puts the user's volume back exactly. */
   setFadeGain: (multiplier: number) => void;
+  /** Whether the last seek went to this chunk, so playback didn't get there by
+   * itself (the stop timer's "End of chapter"). */
+  jumpedTo: (chunkId: string) => boolean;
   /** Ids of the chunks currently appended to the media element (playable
    * right now, no fetch needed). A cheap snapshot -- not reactive; callers
    * poll it (the player bar does, at 2 Hz). */

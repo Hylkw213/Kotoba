@@ -20,7 +20,7 @@ import httpx
 import pytest
 
 from app.db import SCHEMA_VERSION, open_db
-from app.services import backup, own_voices
+from app.services import backup, bookmarks, own_voices
 from tests.dbwrite import write
 
 NOW = "2026-12-19T12:00:00+00:00"
@@ -135,7 +135,9 @@ def new(tmp_path):
 
 USER_DATA = [
     "SELECT id, title, position_sentence_id, position_offset_s, finished, library_book_id FROM documents ORDER BY id",
-    "SELECT * FROM bookmarks ORDER BY id",
+    # Without `synced_at`: test_a_phone_gets_the_bookmarks_that_came_back.
+    "SELECT id, document_id, sentence_id, offset_s, end_sentence_id, quote, context_hash, chapter_title, note, lost,"
+    " created_at, updated_at, deleted_at FROM bookmarks ORDER BY id",
     "SELECT * FROM collections",
     "SELECT * FROM collection_items",
     "SELECT * FROM listening_sessions ORDER BY id",
@@ -327,6 +329,45 @@ async def test_cancel_and_full_disk_leave_the_library_alone(old, new, tmp_path, 
     assert backup.apply_pending_restore(new[0]) is None
 
 
+async def test_a_discarded_restore_takes_its_books_out_of_the_library_folder(old, new, tmp_path):
+    """They were all added to the library that the user kept."""
+    library = await make_library(*old)
+    (library / "Le Guin").mkdir()
+    (library / "Le Guin" / "New.txt").write_text("new")
+    (library / "Changed.txt").write_text("changed")
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    data, home = new
+    (home / "Books" / "Asimov").mkdir(parents=True)
+    (home / "Books" / "mine.txt").write_text("mine")
+    await prepare(target, data, home, home / "Books")
+    assert (home / "Books" / "Le Guin" / "New.txt").is_file()
+    waiting = {"Asimov/Fundação.epub", "Le Guin/New.txt", "Changed.txt"}
+    assert backup.waiting_books(data, home / "Books") == waiting  # a sync meanwhile leaves them alone
+    assert backup.waiting_books(data, home) == set()
+    (home / "Books" / "Changed.txt").write_text("the user's own by now")
+
+    backup.discard_pending(data)
+    assert tree(home / "Books") == {"mine.txt": b"mine", "Changed.txt": b"the user's own by now"}
+    assert sorted(os.listdir(home / "Books")) == ["Asimov", "Changed.txt", "mine.txt"]
+    assert os.listdir(data) == []
+
+
+async def test_a_restore_that_goes_back_takes_its_books_out_too(old, new, tmp_path):
+    await make_library(*old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    data, home = new
+    (home / "Books").mkdir()
+    await make_library(data, home / "x", docs=("doc-old",))
+    await prepare(target, data, home, home / "Books")
+    assert backup.apply_pending_restore(data) is True
+    assert (home / "Books" / "Asimov" / "Fundação.epub").is_file()
+    assert backup.roll_back(data)  # it didn't open
+    assert os.listdir(home / "Books") == []
+    assert rows(data, "SELECT id FROM documents") == [("doc-old",)]
+
+
 async def test_failed_backup_leaves_no_files(old, tmp_path, monkeypatch):
     await make_library(*old)
     out = tmp_path / "out"
@@ -409,6 +450,23 @@ async def test_swap_survives_a_crash_at_every_step(old, new, tmp_path, monkeypat
     else:
         pytest.fail("never got through")
     assert crash_at > 4
+
+
+async def test_a_phone_gets_the_bookmarks_that_came_back(old, new, tmp_path):
+    """Its cursor is past everything in the backup by then."""
+    await make_library(*old)
+    with closing(sqlite3.connect(old[0] / "app.sqlite")) as db:
+        db.execute("UPDATE bookmarks SET synced_at = ?", (NOW,))
+        db.commit()
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1], library=False)
+    data, home = new
+    await prepare(target, data, home)
+    cursor = bookmarks.now_iso()  # the phone syncs until Kotoba is started again
+    assert backup.apply_pending_restore(data) is True
+    for synced_at, updated_at in rows(data, "SELECT synced_at, updated_at FROM bookmarks"):
+        assert synced_at >= cursor
+        assert updated_at == NOW  # no newer than a change made on the phone
 
 
 async def test_swap_that_fails_goes_back(old, new, tmp_path, monkeypatch):
@@ -496,6 +554,33 @@ async def test_api_round_trip(old, tmp_path, monkeypatch):
                 break
             await asyncio.sleep(0.02)
         assert not (data / backup.PREVIOUS).exists()
+
+
+async def test_keeping_the_current_library_keeps_it_as_it_was(old, new, tmp_path, monkeypatch):
+    from app.main import app
+
+    await make_library(*old)
+    target = tmp_path / "b.zip"
+    make_backup(old[0], target, old[1])
+    data, home = new
+    (home / "Books").mkdir()
+    (home / "Books" / "mine.txt").write_text("My own book.")
+    monkeypatch.setenv("DATA_DIR", str(data))
+    monkeypatch.setenv("HOST_HOME", str(home))
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1") as c,
+    ):
+        await c.put("/api/settings", json={"library_folder_path": str(home / "Books")})
+        assert (await c.post("/api/library/sync")).json()["total"] == 1
+        await c.post("/api/backup/restore", json={"path": str(target), "library_folder": str(home / "Books")})
+        await wait(c, "ready")
+        assert (home / "Books" / "Asimov" / "Fundação.epub").is_file()
+        assert (await c.post("/api/library/sync")).json()["imported"] == 0  # a rescan while it waits
+        await c.post("/api/backup/cancel")
+        assert (await c.post("/api/library/sync")).json()["imported"] == 0
+        assert [d["library_book_id"] for d in (await c.get("/api/docs")).json()] == ["mine.txt"]
+    assert [p.name for p in (home / "Books").glob("[!.]*")] == ["mine.txt"]
 
 
 async def test_a_restored_library_that_wont_open_is_rolled_back(old, tmp_path, monkeypatch):

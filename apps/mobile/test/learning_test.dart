@@ -394,8 +394,23 @@ void main() {
   ) async {
     await open(t);
     expect(find.text('The dog runs. The house is big.'), findsOneWidget);
+    TextDirection? direction(String text) =>
+        t.widget<Text>(find.text(text)).textDirection;
+    expect(direction('The dog runs. The house is big.'), TextDirection.ltr);
+    // A translation has the direction of its own language.
+    api.reference = const ReferenceText(
+      language: 'ar',
+      machine: false,
+      matches: [
+        (sentences: ['s0'], text: 'يركض الكلب.'),
+      ],
+    );
+    await player.learning!.load();
+    await t.pumpAndSettle();
+    expect(direction('يركض الكلب.'), TextDirection.rtl);
     prefs.reading = prefs.reading.copyWith(translation: false);
     await t.pumpAndSettle();
+    expect(find.text('يركض الكلب.'), findsNothing);
     expect(find.textContaining('The dog runs.'), findsNothing);
   });
 

@@ -21,7 +21,7 @@ type ItemTextProps = {
 export function ItemText({ title, tip, onOpen, meta, children, className }: ItemTextProps & { className?: string }) {
   return (
     <span className={cx("ui-item-text", className)}>
-      <span className="ui-item-title" title={onOpen ? undefined : tip}>
+      <span className="ui-item-title" dir="auto" title={onOpen ? undefined : tip}>
         {onOpen ? (
           <TextButton truncate title={tip} onClick={onOpen}>
             {title}

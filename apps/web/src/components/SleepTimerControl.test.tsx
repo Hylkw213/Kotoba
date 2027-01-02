@@ -14,7 +14,7 @@ import { SLEEP_FADE_MS } from "../player/sleepTimer";
   globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-const player = { pause: vi.fn(), setFadeGain: vi.fn() };
+const player = { pause: vi.fn(), setFadeGain: vi.fn(), jumpedTo: vi.fn((_: string) => false) };
 vi.mock("../player/PlayerContext", () => ({ usePlayer: () => player }));
 const endSession = vi.fn();
 vi.mock("../player/hooks/useListeningSessions", () => ({
@@ -60,6 +60,7 @@ describe("SleepTimerControl", () => {
     vi.useFakeTimers();
     player.pause.mockReset();
     player.setFadeGain.mockReset();
+    player.jumpedTo.mockReset().mockReturnValue(false);
     endSession.mockReset();
     useReaderStore.setState({
       currentDoc: { id: "d", speed: 1, total_words: 100 } as never,
@@ -210,6 +211,22 @@ describe("SleepTimerControl", () => {
     advance(250);
     act(() => useAudioStore.setState({ currentChunkId: "kh", positionOffsetS: 0 }));
     advance(250);
+    expect(player.pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-targets when the user jumps on from the chapter's last part", () => {
+    act(() => useAudioStore.setState({ currentChunkId: "k2", positionOffsetS: 1 }));
+    click(q(".player-bar-sleep"));
+    click(item("End of chapter"));
+    advance(250);
+    // Also right to where the next chapter starts.
+    player.jumpedTo.mockImplementation((id) => id === "k3");
+    act(() => useAudioStore.setState({ currentChunkId: "k3", positionOffsetS: 0 }));
+    advance(300);
+    expect(player.pause).not.toHaveBeenCalled();
+    expect(tip()).toBe("Stops at the end of the chapter, 0:10 left");
+    act(() => useAudioStore.setState({ positionOffsetS: 9.9 }));
+    advance(300);
     expect(player.pause).toHaveBeenCalledTimes(1);
   });
 

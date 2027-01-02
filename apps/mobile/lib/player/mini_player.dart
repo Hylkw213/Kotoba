@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../deps.dart';
@@ -46,6 +48,22 @@ class _Bar extends StatelessWidget {
   final PlayerHost host;
   final PlayerController c;
 
+  /// The computer may have moved on since this book was loaded: opened from
+  /// here it asks about that, as it does from its card (#215).
+  void _open(BuildContext context) {
+    unawaited(c.recheckDesktop());
+    unawaited(showPlayer(context, c));
+  }
+
+  /// When Play has something to ask, the player opens with the question.
+  Future<void> _togglePlay(BuildContext context) async {
+    if (c.playing) return c.pause();
+    if (await c.playOrAsk()) return;
+    if (context.mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+      await showPlayer(context, c);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -53,7 +71,7 @@ class _Bar extends StatelessWidget {
     String sub() {
       final chapter = c.chapterTitle;
       return (chapter != null && chapter.isNotEmpty && !c.loading)
-          ? chapter
+          ? ownDirection(chapter)
           : miniSubtitle(
               positionMs: c.positionMs,
               playing: c.playing,
@@ -98,7 +116,7 @@ class _Bar extends StatelessWidget {
                   size: ProgressSize.edge,
                 ),
                 InkWell(
-                  onTap: () => showPlayer(context, c),
+                  onTap: () => _open(context),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(minHeight: 62),
                     child: Padding(
@@ -127,7 +145,7 @@ class _Bar extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  c.download.docTitle,
+                                  ownDirection(c.download.docTitle),
                                   key: const Key('mini-title'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -150,7 +168,9 @@ class _Bar extends StatelessWidget {
                             key: const Key('mini-play-pause'),
                             playing: c.playing,
                             busy: busy,
-                            onPressed: c.loading ? null : c.togglePlay,
+                            onPressed: c.loading
+                                ? null
+                                : () => unawaited(_togglePlay(context)),
                           ),
                           IconButton(
                             key: const Key('mini-close'),
@@ -176,7 +196,10 @@ class _Bar extends StatelessWidget {
 /// long chapter title never cuts the time.
 String miniWhere(int ms, TimelineMap? map) {
   final ch = map?.chapterTitleAt(ms);
-  return [formatHms(ms), if (ch != null && ch.isNotEmpty) ch].join(' · ');
+  return [
+    formatHms(ms),
+    if (ch != null && ch.isNotEmpty) ownDirection(ch),
+  ].join(' · ');
 }
 
 /// The mini player's second line. Never "Not started" for a book that has

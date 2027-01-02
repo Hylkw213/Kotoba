@@ -31,7 +31,8 @@ class LocalBooks extends ChangeNotifier {
     _load();
   }
   final Directory _dir;
-  final _books = <String, ({DocSummary doc, int sentences, int bytes})>{};
+  final _books =
+      <String, ({DocSummary doc, int sentences, int lastRead, int bytes})>{};
 
   /// The book being added now.
   final importing = ValueNotifier<Importing?>(null);
@@ -71,9 +72,12 @@ class LocalBooks extends ChangeNotifier {
               jsonDecode(about.readAsStringSync()) as Map<String, dynamic>;
           final doc = DocSummary.fromJson(j['doc'] as Map<String, dynamic>);
           if (doc.id != id || !owns(id)) throw const FormatException();
+          final sentences = (j['sentences'] as num).toInt();
           _books[id] = (
             doc: doc,
-            sentences: (j['sentences'] as num).toInt(),
+            sentences: sentences,
+            // Books added before this was kept don't say.
+            lastRead: (j['last_read'] as num? ?? sentences - 1).toInt(),
             bytes: (j['bytes'] as num? ?? 0).toInt(),
           );
         } catch (_) {
@@ -103,11 +107,13 @@ class LocalBooks extends ChangeNotifier {
     }
   }
 
-  /// How far sentence [id] is into the book, 0 to 1.
+  /// How far sentence [id] is into the book, 0 to 1. At the last one that is
+  /// read it is 1, as on the desktop (`reading_progress.is_last_read`).
   double? progressAt(String docId, String? id) {
     final n = int.tryParse(id?.split(':s').last ?? '');
-    final all = _books[docId]?.sentences ?? 0;
-    return n == null || all == 0 ? null : (n / all).clamp(0.0, 1.0);
+    final b = _books[docId];
+    if (n == null || b == null || b.sentences == 0) return null;
+    return n >= b.lastRead ? 1 : (n / b.sentences).clamp(0.0, 1.0);
   }
 
   Future<void> _last = Future.value();
@@ -176,12 +182,18 @@ class LocalBooks extends ChangeNotifier {
         jsonEncode({
           'doc': doc.toJson(),
           'sentences': b.sentences,
+          'last_read': b.lastRead,
           'bytes': bytes,
         }),
         flush: true,
       );
       await about.rename(_path(id, 'book.json'));
-      _books[id] = (doc: doc, sentences: b.sentences, bytes: bytes);
+      _books[id] = (
+        doc: doc,
+        sentences: b.sentences,
+        lastRead: b.lastRead,
+        bytes: bytes,
+      );
       _docs = null;
       notifyListeners();
       return doc;

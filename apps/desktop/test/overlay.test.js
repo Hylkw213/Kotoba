@@ -23,6 +23,14 @@ test("overlay: hide() writes visible:false with empty text", () => {
   assert.deepEqual(JSON.parse(fs.writes[0].data), { visible: false, text: "", title: "", prev: "", wordStart: -1, wordEnd: -1, updated: 1 });
 });
 
+test("overlay: stop() hides for good, though the page reads on", () => {
+  const fs = fakeFs();
+  const o = createOverlay({ dir: "/d", fs });
+  o.stop();
+  assert.equal(o.set({ visible: true, text: "Hello.", title: "Book" }), false);
+  assert.deepEqual(fs.writes.map((w) => JSON.parse(w.data).visible), [false]);
+});
+
 test("overlay: rejects non-objects, coerces bad fields, caps text length", () => {
   const fs = fakeFs();
   const o = createOverlay({ dir: "/d", fs });

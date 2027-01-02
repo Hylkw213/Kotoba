@@ -19,12 +19,16 @@ class ImportedBook {
     required this.language,
     required this.words,
     required this.sentences,
+    required this.lastRead,
     required this.hasCover,
   });
   final String title;
   final List<String> authors;
   final String? language;
   final int words, sentences;
+
+  /// The number of the last sentence that is read: notes can follow it.
+  final int lastRead;
   final bool hasCover;
 }
 
@@ -121,6 +125,7 @@ ImportedBook importEpubHere(
       language: book.language,
       words: text.words,
       sentences: text.book.sentences.length,
+      lastRead: text.lastRead,
       hasCover: _saveCover(book, into),
     );
   } on EpubProblem {

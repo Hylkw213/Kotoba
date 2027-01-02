@@ -441,6 +441,19 @@ describe("Library re-extract action", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [new api.ApiError(404, "document 'doc-a' has no stored source file"), "no longer has the file of"],
+    [new Error("gone"), "Couldn't extract the text of"],
+  ])("says so when that fails (%s)", async (err, said) => {
+    window.confirm = vi.fn(() => true);
+    reextractDocument.mockRejectedValueOnce(err);
+    documents = [testDoc({ id: "doc-a" })];
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+    const menu = openMenu(container, "doc-a");
+    await act(async () => menu.querySelector<HTMLButtonElement>('[data-action="reextract"]')!.click());
+    expect(setNotice).toHaveBeenLastCalledWith(expect.stringContaining(said));
+  });
+
   it("does nothing when the confirm dialog is dismissed", () => {
     window.confirm = vi.fn(() => false);
     documents = [testDoc()];
@@ -746,6 +759,15 @@ describe("Library mark-as-finished toggle", () => {
     expect(btn.textContent).toContain("Mark as unfinished");
     act(() => btn.click());
     expect(updateDocumentSettingsById).toHaveBeenLastCalledWith("doc-a", { finished: false });
+  });
+
+  it("says so when that fails", async () => {
+    updateDocumentSettingsById.mockRejectedValueOnce(new Error("gone"));
+    documents = [testDoc({ id: "doc-a", status: "ready", finished: false })];
+    act(() => root.render(<Library currentDocId={null} onSelect={() => {}} />));
+    const menu = openMenu(container, "doc-a");
+    await act(async () => menu.querySelector<HTMLButtonElement>('[data-action="finished"]')!.click());
+    expect(setNotice).toHaveBeenLastCalledWith(expect.stringMatching(/^Couldn't mark “.*” as finished\. Try again\.$/));
   });
 
   it("hides the finished toggle for a doc that isn't ready", () => {
@@ -1091,6 +1113,14 @@ describe("Library synthesis progress bar", () => {
     });
     expect(refreshSynthesisProgress).toHaveBeenCalledWith("doc-a");
     expect(refreshSynthesisProgress).not.toHaveBeenCalledWith("doc-b");
+  });
+
+  it("also asks for prepared books the filter leaves out: Prepared waits for the answer", () => {
+    documents = [testDoc({ id: "doc-a", audio_mode: "full" }), testDoc({ id: "doc-b" })];
+    act(() => {
+      root.render(<Library currentDocId={null} onSelect={() => {}} filter={() => false} />);
+    });
+    expect(refreshSynthesisProgress.mock.calls).toEqual([["doc-a"]]);
   });
 });
 

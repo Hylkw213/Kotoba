@@ -63,6 +63,14 @@ describe("BookmarksMenu", () => {
     expect(container.querySelector(".bookmarks-panel")).toBeNull();
   });
 
+  it("puts a quote, a note and a chapter in the direction of their own letters", async () => {
+    await open();
+    for (const part of [".bookmark-row-quote", ".bookmark-row-note"]) {
+      expect(container.querySelector(part)?.getAttribute("dir")).toBe("auto");
+    }
+    expect(container.querySelector(".bookmark-row-meta bdi")?.textContent).toBe("One");
+  });
+
   it("edits through the note dialog and deletes", async () => {
     api.deleteBookmark.mockResolvedValue(undefined);
     await open();

@@ -53,7 +53,9 @@ the snapshot, so every voice a book uses is there; a damaged one is left out.
 `<data>/restore-staging`, checks and migrates the database there, and writes
 a marker last. The swap itself is a few renames in `apply_pending_restore`,
 at the next start, before the database is opened. The old library is kept in
-`<data>/before-restore` until the new one has opened.
+`<data>/before-restore` until the new one has opened. Only the books for the
+library folder are in place before that: which ones is written down, so they
+go again when the user keeps the current library, or the new one doesn't open.
 
 The voices are the exception: they live in the engines' folders and are added
 to what is there (`install_voices`), never replaced or removed, because a
@@ -110,6 +112,7 @@ PREVIOUS = "before-restore"
 SNAPSHOT_PREFIX = "backup-snapshot-"
 _READY = "READY"  # everything is unpacked and checked; nothing moved yet
 _INSTALL = "INSTALL"  # the old library is out of the way
+_PLACED = "placed.json"  # what was put in the library folder (`_note_placed`)
 
 _VOICES = "voices"
 _DB = "app.sqlite"
@@ -1088,8 +1091,62 @@ def _finish(
     previous = data_dir / PREVIOUS
     if previous.exists():
         shutil.rmtree(previous)
+    if library is not None and undo:
+        _note_placed(staging, library, undo)
     with open(staging / _READY, "w", encoding="utf-8") as f:
         os.fsync(f.fileno())
+
+
+def _note_placed(staging: Path, library: Path, placed: list[Path]) -> None:
+    """Each file with its size and time: one that was changed since is the
+    user's own."""
+    root = library_scan._long_path(library)
+    found = []
+    for p in placed:
+        st = p.stat()
+        found.append([p.relative_to(root).as_posix(), None if p.is_dir() else [st.st_size, st.st_mtime_ns]])
+    (staging / _PLACED).write_text(json.dumps({"folder": str(library), "placed": found}), encoding="utf-8")
+
+
+def _read_placed(top: Path) -> tuple[Path, list[tuple[str, list[int] | None]]] | None:
+    try:
+        data = json.loads((top / _PLACED).read_bytes())
+        return Path(data["folder"]), [(name, stamp) for name, stamp in data["placed"]]
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError):
+        _log.warning("restore: couldn't read which books were put in the library folder", exc_info=True)
+        return None
+
+
+def _remove_placed(top: Path) -> None:
+    """Takes the restored books out of the library folder again: the next sync
+    would add them to the library that stays."""
+    if (noted := _read_placed(top)) is None:
+        return
+    folder, placed = noted
+    for name, stamp in reversed(placed):
+        path = library_scan._long_path(folder / name)
+        try:
+            if stamp is None:
+                if not any(path.iterdir()):
+                    path.rmdir()
+            elif [(st := path.stat()).st_size, st.st_mtime_ns] == stamp:
+                path.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            _log.warning("restore: couldn't remove %s", path, exc_info=True)
+    (top / _PLACED).unlink(missing_ok=True)
+
+
+def waiting_books(data_dir: Path, library: Path) -> set[str]:
+    """Books of a prepared restore that are in the library folder already:
+    not books of the library that is open now."""
+    noted = _read_placed(data_dir / STAGING)
+    if noted is None or os.path.realpath(noted[0]) != os.path.realpath(library):
+        return set()
+    return {name for name, stamp in noted[1] if stamp is not None}
 
 
 def is_pending(data_dir: Path) -> bool:
@@ -1100,10 +1157,22 @@ def discard_pending(data_dir: Path) -> None:
     """Forget a prepared restore. The marker goes first."""
     staging = data_dir / STAGING
     (staging / _READY).unlink(missing_ok=True)
+    _remove_placed(staging)
     shutil.rmtree(staging, ignore_errors=True)
 
 
 # -- the swap, at startup --------------------------------------------------
+
+
+def _count_as_written_now(path: Path) -> None:
+    """A phone asks for what was written since its last sync, which is later
+    than anything in a backup: without this it never gets the bookmarks that
+    came back. Just before the swap, as the phone can sync until then."""
+    now = bookmarks.now_iso()
+    with closing(sqlite3.connect(path)) as db:
+        for table in ("bookmarks", "words"):
+            db.execute(f"UPDATE {table} SET synced_at = ?", (now,))
+        db.commit()
 
 
 def apply_pending_restore(data_dir: Path) -> bool | None:
@@ -1117,10 +1186,11 @@ def apply_pending_restore(data_dir: Path) -> bool | None:
     if not staging.exists():
         return None
     if not ready.exists() and not install.exists():
-        shutil.rmtree(staging, ignore_errors=True)  # interrupted while unpacking
+        discard_pending(data_dir)  # interrupted while unpacking, or while discarding
         return None
     try:
         if ready.exists():
+            _count_as_written_now(staging / _DB)
             previous.mkdir(exist_ok=True)
             for name in (*_DB_FILES, "docs"):
                 if (data_dir / name).exists():
@@ -1131,10 +1201,12 @@ def apply_pending_restore(data_dir: Path) -> bool | None:
                 os.rename(staging / name, data_dir / name)
         if (staging / _VOICES).exists():
             os.rename(staging / _VOICES, previous / _VOICES)  # see install_voices
+        if (staging / _PLACED).exists():
+            os.rename(staging / _PLACED, previous / _PLACED)  # see roll_back
         shutil.rmtree(staging, ignore_errors=True)
         _log.info("the restored library is in place")
         return True
-    except OSError:
+    except (OSError, sqlite3.Error):
         _log.exception("restoring the backup failed; going back to the previous library")
         roll_back(data_dir)
         return False
@@ -1152,6 +1224,7 @@ def roll_back(data_dir: Path) -> bool:
             shutil.rmtree(data_dir / name)
         os.rename(previous / name, data_dir / name)
     discard_pending(data_dir)
+    _remove_placed(previous)
     shutil.rmtree(previous, ignore_errors=True)
     return bool(back)
 
@@ -1179,6 +1252,6 @@ def remove_previous(data_dir: Path) -> None:
     if not (previous / _VOICES).exists():
         shutil.rmtree(previous, ignore_errors=True)
         return
-    for name in _DB_FILES:
+    for name in (*_DB_FILES, _PLACED):
         (previous / name).unlink(missing_ok=True)
     shutil.rmtree(previous / "docs", ignore_errors=True)

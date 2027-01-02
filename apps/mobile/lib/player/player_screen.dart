@@ -20,6 +20,7 @@ import 'player_controller.dart';
 import 'voice_sheet.dart';
 import 'player_route.dart';
 import 'player_host.dart';
+import 'player_parts.dart' show bookLanguage;
 import 'reading_sheet.dart';
 import 'logic/skip.dart';
 import 'logic/speed.dart';
@@ -133,7 +134,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   /// The book was closed under this screen (another one opened: from the
   /// computer, a bookmark, a second screen above): a screen under another
-  /// goes; the top one shows nothing of it until it is closed or replaced.
+  /// goes; the top one shows nothing of it until it is closed or replaced
+  /// (by whoever opened the other one, or by [_onHost]).
   /// Built with a closed player, it would listen to a disposed one.
   void _watchClose(PlayerController watched) {
     watched.whenClosed(() {
@@ -157,7 +159,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _host = Deps.maybeOf(context)?.player;
+    final h = Deps.maybeOf(context)?.player;
+    if (h == _host) return;
+    _host?.removeListener(_onHost);
+    _host = h?..addListener(_onHost);
+  }
+
+  /// The computer, or a headset button, opened another book while this page
+  /// is in front: that book's page takes its place.
+  void _onHost() {
+    final next = _host?.takenOver;
+    if (!mounted || !c.isClosed || next == null || next.isClosed) return;
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isCurrent) return;
+    Navigator.of(context).replace(oldRoute: route, newRoute: playerRoute(next));
   }
 
   @override
@@ -171,13 +186,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
     // is let go with its screen.
     // Not now: notifying the host's listeners while the tree is being torn
     // down marks widgets dirty mid-frame (an assertion in debug builds).
-    final h = _host;
+    final h = _host?..removeListener(_onHost);
     if (h != null && h.preview == c) {
       final preview = c;
       scheduleMicrotask(() => unawaited(h.dropPreview(preview)));
     } else {
       final shown = c;
-      scheduleMicrotask(shown.onBackground);
+      scheduleMicrotask(
+        () => h == null ? shown.onBackground() : h.pageClosed(shown),
+      );
     }
     super.dispose();
   }
@@ -586,9 +603,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final phone = c.phoneVoice;
     final deps = Deps.maybeOf(context);
     final voices = deps?.player?.phoneVoices;
-    final language =
-        c.knownDoc?.language ??
-        deps?.downloads.texts.doc(c.download.docId)?.language;
+    final language = bookLanguage(deps, c);
     return [
       if (c.choice != null)
         Padding(
@@ -646,7 +661,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
-          c.download.docTitle,
+          ownDirection(c.download.docTitle),
           key: const Key('player-headline'),
           maxLines: center ? 3 : (compact ? 1 : 2),
           overflow: TextOverflow.ellipsis,
@@ -666,7 +681,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         const SizedBox(height: Space.s2),
         if (chapter.isNotEmpty)
           Text(
-            chapter,
+            ownDirection(chapter),
             key: const Key('chapter-title'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -1054,7 +1069,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       // A streamed book can be paused while it waits.
       onPressed: c.error != null || (c.loading && !c.isStream)
           ? null
-          : c.togglePlay,
+          : () => unawaited(c.playing ? c.pause() : c.playOrAsk()),
     );
   }
 
@@ -1142,7 +1157,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     showSheet<void>(
       context,
       isScrollControlled: false,
-      builder: (ctx) => Padding(
+      builder: (ctx) => SingleChildScrollView(
         padding: const EdgeInsets.all(Space.s7),
         child: ListenableBuilder(
           listenable: c,
@@ -1248,7 +1263,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           ? const Icon(Icons.graphic_eq_rounded)
                           : null,
                       title: Text(
-                        ch.title,
+                        ownDirection(ch.title),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),

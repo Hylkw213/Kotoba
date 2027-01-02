@@ -78,6 +78,11 @@ function argsWithoutFiles(args, cwd) {
 async function uploadFile({ endpoint, token, file, single = false, httpRequest = http.request }) {
   // Opened before anything is sent, so an unreadable file gets its own message.
   const handle = await fs.promises.open(file).catch((err) => {
+    // Node reads arguments as UTF-8 and puts this character for what isn't (a
+    // name from an old ZIP file, say): the file is there, under another name.
+    if (err.code === "ENOENT" && file.includes("\ufffd")) {
+      throw new Error("Kotoba can't read the name of this file or of its folder. Rename it, then open it again.");
+    }
     throw new Error(READ_ERRORS[err.code] || `The file can't be read (${err.code}).`);
   });
   try {
@@ -144,7 +149,7 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
   const waiting = []; // { file, opens }
   let isReady = false;
   let lastAdded = -Infinity;
-  let selection = null; // { opened, files }: shared by the files of one selection
+  let selection = null; // { opened, files: Set }: shared by the files of one selection
   let working = null;
 
   async function work() {
@@ -157,7 +162,7 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
           continue;
         }
         try {
-          const doc = await upload(file, group.files === 1);
+          const doc = await upload(file, group.files.size === 1);
           changed();
           if (!group.opened) {
             group.opened = true;
@@ -186,10 +191,15 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
       if (!files.length) return Promise.resolve();
       // While Kotoba is still starting everything counts as one selection: a
       // slow start can spread Explorer's launches out further than that.
-      if (!selection || (isReady && now() - lastAdded > SAME_SELECTION_MS)) selection = { opened: false, files: 0 };
+      if (!selection || (isReady && now() - lastAdded > SAME_SELECTION_MS)) selection = { opened: false, files: new Set() };
       lastAdded = now();
-      selection.files += files.length;
-      for (const file of files) waiting.push({ file, selection });
+      for (const file of files) {
+        // The same file again is an impatient second double-click, not a
+        // selection of several.
+        if (selection.files.has(file)) continue;
+        selection.files.add(file);
+        waiting.push({ file, selection });
+      }
       return run();
     },
     ready() {
@@ -198,6 +208,8 @@ function createOpenFiles({ upload, openDoc, changed, report, now = Date.now }) {
     },
     // The api is going away (a crash, a retry): later files wait again.
     notReady() {
+      // They don't belong to what was opened before it went.
+      if (isReady) selection = null;
       isReady = false;
     },
   };

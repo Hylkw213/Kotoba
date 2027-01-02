@@ -1,4 +1,5 @@
 // User-facing names for the audiobook file formats. Pure Dart.
+import '../ui/atoms/own_direction.dart';
 
 /// Long form, for choices: "Audiobook (M4B, with chapters)" / "MP3".
 String formatLabel(String format) => switch (format.toLowerCase()) {
@@ -26,6 +27,6 @@ String hoursMinutes(int ms) {
 /// cut to about [max] characters with "…", so it can't fill the screen.
 String quoted(String name, {int max = 60}) {
   final r = name.trim().runes;
-  if (r.length <= max) return '“${name.trim()}”';
-  return '“${String.fromCharCodes(r.take(max - 1)).trimRight()}…”';
+  if (r.length <= max) return '“${ownDirection(name.trim())}”';
+  return '“${ownDirection('${String.fromCharCodes(r.take(max - 1)).trimRight()}…')}”';
 }

@@ -24,6 +24,7 @@ import type { Engine } from "../api/types";
 import type { ExportListItem, ProgressSnapshot } from "../api/exports";
 import type { ExportCancelledEvent, ExportDoneEvent, ExportFailedEvent, ExportProgressEvent } from "../api/types";
 import { formatBytes } from "../lib/format";
+import { errorMessage } from "../lib/useAsyncAction";
 import { Icon } from "../ui/icons";
 
 /** Format the progress rate as a realtime factor for display. The backend's
@@ -321,7 +322,7 @@ export function ExportsPanel({
       setError(null);
     } catch (err) {
       if (seq !== refreshSeq.current) return;
-      setError(String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -400,10 +401,13 @@ export function ExportsPanel({
           },
         }));
       }
+      // The new export takes the place of the stopped one. If that one can't
+      // be removed it just stays in the list.
+      await api.deleteExport(item.job_id).catch(() => {});
       onStartedRetry?.();
       await refresh();
     } catch (err) {
-      setError(String(err));
+      setError(errorMessage(err));
     } finally {
       setRetryingId(null);
     }
@@ -415,7 +419,7 @@ export function ExportsPanel({
       // Refetch to get the updated cancelled status
       await refresh();
     } catch (err) {
-      setError(String(err));
+      setError(errorMessage(err));
     }
   }
 
@@ -425,7 +429,7 @@ export function ExportsPanel({
       await api.deleteExport(jobId);
       setItems((prev) => (prev ? prev.filter((i) => i.job_id !== jobId) : prev));
     } catch (err) {
-      setError(String(err));
+      setError(errorMessage(err));
     } finally {
       setDeletingId(null);
       setConfirmingId(null);

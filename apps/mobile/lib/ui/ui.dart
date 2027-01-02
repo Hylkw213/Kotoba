@@ -5,6 +5,7 @@ library;
 
 export 'atoms/buttons.dart';
 export 'atoms/icon_label_button.dart';
+export 'atoms/own_direction.dart';
 export 'atoms/play_button.dart';
 export 'atoms/progress.dart';
 export 'atoms/progress_button.dart';

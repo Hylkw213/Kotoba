@@ -37,8 +37,14 @@ class _PairScreenState extends State<PairScreen> {
   String? _tried;
   Timer? _outOfView;
 
+  /// What pairs for this page, once it has asked.
+  AppState? _app;
+
   @override
   void dispose() {
+    // Back is Cancel too: an attempt that went on would keep the computer this
+    // phone has away, and undo a pairing made after it.
+    _app?.cancelPairing();
     _outOfView?.cancel();
     _link.dispose();
     super.dispose();
@@ -68,11 +74,11 @@ class _PairScreenState extends State<PairScreen> {
       _busy = true;
       _error = null;
     });
-    final deps = Deps.of(context);
+    final app = _app = Deps.of(context).app;
     final nav = Navigator.of(context);
     setState(() => _waitingFor = uri.name);
     try {
-      await deps.app.pair(uri);
+      await app.pair(uri);
       if (mounted && nav.canPop()) nav.pop();
     } on ApiException catch (e) {
       if (mounted) {

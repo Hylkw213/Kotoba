@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -7,6 +8,7 @@ import '../protocol/book_text.dart';
 import '../protocol/code_points.dart';
 import '../protocol/text_models.dart';
 import 'epub_package.dart';
+import 'hidden_styles.dart';
 import 'sentences.dart';
 import 'zip_file.dart';
 
@@ -16,6 +18,11 @@ class EpubText {
   final List<TextChunk> chunks;
   final BookText book;
   final int words;
+
+  /// The number of the last sentence that is read aloud.
+  int get lastRead => int.parse(
+    chunks.lastWhere((c) => !c.skipped).sentenceIds.last.split(':s').last,
+  );
 }
 
 /// A paragraph or heading of a book, as read from its file (EPUB or PDF).
@@ -113,10 +120,43 @@ class _Reader {
     _textBytes += raw.length;
     if (_textBytes > _maxText) throw EpubProblem.tooBig;
     _path = item.path;
-    final body = parseContent(raw).body;
+    final page = parseContent(raw);
+    final body = page.body;
     if (body == null) return;
+    _styles(page).mark(body);
     _walk(body, 0, false, 0);
     _flush(0, false);
+  }
+
+  final _css = <String, String>{};
+  final _sheets = <String, HiddenStyles>{};
+
+  /// What the stylesheets of [page] hide. A book's pages nearly always have
+  /// the same ones, so each set is read once.
+  HiddenStyles _styles(dom.Document page) {
+    final sources = <String>[];
+    for (final e in page.querySelectorAll('link, style')) {
+      if (e.localName == 'style') {
+        sources.add(e.text);
+      } else if ((e.attributes['rel'] ?? '').toLowerCase().contains(
+        'stylesheet',
+      )) {
+        final to = resolveHref(_path, e.attributes['href'] ?? '');
+        if (to != null) sources.add(_css[to.$1] ??= _readCss(to.$1));
+      }
+    }
+    return _sheets[sources.join('\n')] ??= HiddenStyles(sources);
+  }
+
+  String _readCss(String path) {
+    try {
+      return utf8.decode(
+        book.zip.read(path, limit: 4 << 20) ?? const [],
+        allowMalformed: true,
+      );
+    } on EpubProblem {
+      return ''; // the book is fine without it
+    }
   }
 
   void _walk(dom.Element e, int heading, bool skipped, int depth) {
@@ -126,7 +166,7 @@ class _Reader {
     if (tag == 'a' && e.attributes['name'] != null) {
       _place(e.attributes['name']!);
     }
-    if (_dropped.contains(tag) || e.attributes.containsKey('hidden')) return;
+    if (_dropped.contains(tag) || _isHidden(e)) return;
     if (tag == 'br') return _buf.write(' ');
     if (tag == 'img' || tag == 'image') return _picture(e);
     if (_isNoteRef(e)) return;
@@ -164,6 +204,27 @@ class _Reader {
     }
     _children(e, heading, skipped, depth);
     _flush(heading, skipped);
+  }
+
+  static final _hiddenStyle = RegExp(
+    r'(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b',
+    caseSensitive: false,
+  );
+  static final _headingTag = RegExp(r'^h[1-6]$');
+
+  /// Not shown by a reading app. By the desktop's rules, a heading stays, as
+  /// a book may hide the title of a chapter that has it as a picture; so does
+  /// a note.
+  static bool _isHidden(dom.Element e) {
+    if (!e.attributes.containsKey('hidden') &&
+        !_hiddenStyle.hasMatch(e.attributes['style'] ?? '')) {
+      return false;
+    }
+    return !epubTypes(e).any(_notes.contains) &&
+        ![
+          e,
+          ...e.getElementsByTagName('*'),
+        ].any((d) => _headingTag.hasMatch(d.localName ?? ''));
   }
 
   void _children(dom.Element e, int heading, bool skipped, int depth) {

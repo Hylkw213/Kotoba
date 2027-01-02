@@ -68,6 +68,9 @@ export interface PlayerRuntime {
   playFrom: string | null;
   /** Goes up with every seek, by hand or by a listening mode. */
   moves: number;
+  /** The chunk the last of those went to: when playback is there, it didn't
+   * get there by itself. */
+  jumpedTo: string | null;
   /** When the last of those was, if the voice was off and still is. */
   movedAt: number | null;
   /** The place the api already has: the one the book was opened at, followed
@@ -110,6 +113,7 @@ export function createPlayerRuntime(): PlayerRuntime {
     readWithoutVoice: false,
     playFrom: null,
     moves: 0,
+    jumpedTo: null,
     movedAt: null,
     sending: null,
     settled: null,

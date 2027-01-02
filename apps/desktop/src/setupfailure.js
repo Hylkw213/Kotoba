@@ -54,6 +54,10 @@ const NETWORK = [
   /LocalEntryNotFoundError/, // huggingface_hub: not here yet, and the Hub not reachable
 ];
 
+// A warning of onnxruntime while a model loads ("GPU device discovery failed:
+// ... Permission denied"): printed before the real error, and not the cause.
+const MODEL_WARNING = /^.*\[W:onnxruntime:.*$/gm;
+
 // Every code and message on an error and its causes (fetch wraps the
 // socket error in `cause`), as one text to match against.
 function errorText(err) {
@@ -66,7 +70,7 @@ function errorText(err) {
     if (e.code) parts.push(String(e.code));
     if (e.message) parts.push(String(e.message));
   }
-  return parts.join("\n");
+  return parts.join("\n").replace(MODEL_WARNING, "");
 }
 
 /** @param {any} err */

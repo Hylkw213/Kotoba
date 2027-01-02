@@ -390,7 +390,8 @@ def _needle_from_xpointer(body: Any, xp: _XPointer) -> _Needle | None:
         if index - 1 >= len(matches):
             return None
         el = matches[index - 1]
-    text = "".join(el.itertext())
+    # Without comments and scripts, which textpipe leaves out too.
+    text = "".join(el.xpath(".//text()[not(ancestor::script or ancestor::style)]"))
     off = max(0, min(xp.offset, len(text)))
     return _Needle(after=text[off : off + 120], before=text[max(0, off - 120) : off])
 

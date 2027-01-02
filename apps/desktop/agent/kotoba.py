@@ -139,6 +139,15 @@ def pick_books(refs: list[str]) -> list[dict]:
     return list({b["id"]: b for b in found}.values())
 
 
+def pick_library_books(refs: list[str]) -> list[dict]:
+    """For a collection: the app doesn't show a book there that was only opened."""
+    books = pick_books(refs)
+    if opened := [b for b in books if b.get("ephemeral")]:
+        names = ", ".join(f"“{plain(b['title'])}”" for b in opened)
+        raise Failure(f"not in the library, only opened: {names}. The user can choose Add to library above its text.")
+    return books
+
+
 def pick_collection(ref: str, whole: bool = False) -> dict:
     return pick(ref, call("GET", "collections"), "name", "collection", whole)
 
@@ -228,6 +237,7 @@ def table(rows: list[list[Any]], head: list[str]) -> None:
 def book_view(book: dict, names: dict[str, str]) -> dict:
     view = {k: book.get(k) for k in BOOK_FIELDS}
     view["collections"] = [names[c] for c in book.get("collection_ids", []) if c in names]
+    view["in_library"] = not book.get("ephemeral")
     return view
 
 
@@ -263,7 +273,7 @@ def status(args: argparse.Namespace) -> None:
 
 def books_list(args: argparse.Namespace) -> None:
     names = collection_names()
-    books = [book_view(b, names) for b in call("GET", "docs")]
+    books = [book_view(b, names) for b in call("GET", "docs") if not b.get("ephemeral")]
     if args.query:
         q = fold(args.query)
         books = [b for b in books if any(q in fold(b[k] or "") for k in ("title", "author", "series"))]
@@ -372,7 +382,7 @@ def _said(args: argparse.Namespace, col: dict, text: str) -> None:
 
 def collections_create(args: argparse.Namespace) -> None:
     name = " ".join(args.name.split())
-    books = pick_books(args.book) if args.book else []  # before making it: a wrong title makes nothing
+    books = pick_library_books(args.book) if args.book else []  # before making it: a wrong title makes nothing
     col = _put_in(call("POST", "collections", body={"name": name}), books)
     _said(args, col, f"Made “{plain(col['name'])}” with {col['book_count']} book(s).")
 
@@ -385,7 +395,7 @@ def collections_rename(args: argparse.Namespace) -> None:
 
 def collections_add(args: argparse.Namespace) -> None:
     col = pick_collection(args.collection)
-    books = [b for b in pick_books(args.book) if b["id"] not in col["document_ids"]]
+    books = [b for b in pick_library_books(args.book) if b["id"] not in col["document_ids"]]
     col = _put_in(col, books)
     _said(args, col, f"Added {len(books)} book(s) to “{plain(col['name'])}”, {col['book_count']} in it now.")
 

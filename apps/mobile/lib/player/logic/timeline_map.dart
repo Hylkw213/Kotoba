@@ -100,6 +100,13 @@ class TimelineMap {
     return null;
   }
 
+  /// Whether [sentenceId] is the last one: the book is finished there, as on
+  /// the desktop (`reading_progress.is_last_read`).
+  bool endsWith(String sentenceId) =>
+      !partial &&
+      segments.isNotEmpty &&
+      segments.last.sentenceIds.lastOrNull == sentenceId;
+
   /// Like [msForSentence], but a sentence that is not in the timeline (e.g.
   /// skipped front matter) falls to the start of the nearest FOLLOWING
   /// segment in document order, or to the last one when nothing follows it

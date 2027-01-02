@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from app.services import documents as documents_service
 from app.services import library_add, library_io, library_scan
 from app.services.events import GLOBAL_TOPIC
 from tests.dbwrite import write
@@ -136,6 +137,31 @@ async def test_thrown_out_and_put_back(client, monkeypatch, folder, tmp_path):
     assert len((await client.get("/api/docs")).json()) == 1
 
 
+async def test_put_back_after_it_was_read_in_while_in_the_trash(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    go_on, real = asyncio.Event(), documents_service.run_extraction
+
+    async def waits(*args, **kwargs):
+        await go_on.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(documents_service, "run_extraction", waits)
+    doc = await add(client)
+    await client.delete(f"/api/docs/{doc['id']}")
+    go_on.set()
+    for _ in range(200):
+        (trashed,) = (await client.get("/api/docs/trash")).json()
+        if trashed["status"] == "ready":
+            break
+        await asyncio.sleep(0.02)
+    assert trashed["status"] == "ready"
+    await asyncio.sleep(0.1)
+    assert names(folder) == []
+    await client.post(f"/api/docs/{doc['id']}/restore")
+    (made,) = await placed(client)
+    assert made["library_book_id"] == "Postwar.epub" and names(folder) == ["Postwar.epub"]
+
+
 def test_a_file_that_comes_during_the_copy_is_not_overwritten(tmp_path):
     (tmp_path / "doc").mkdir()
     (tmp_path / "Books").mkdir()
@@ -243,3 +269,39 @@ async def test_deleted_for_good_during_the_copy_does_not_come_back(client, monke
     go_on.set()
     assert (await client.post("/api/library/sync")).json()["imported"] == 0
     assert names(folder) == [] and (await client.get("/api/docs")).json() == []
+
+
+async def test_a_file_opened_from_the_folder_is_one_library_book(client, monkeypatch, folder, tmp_path):
+    """It was "not in your library", and the next sync added it once more, without its place."""
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    (folder / "Postwar.epub").write_bytes(_build_epub_bytes())  # not synced yet
+    doc = await add(client, reuse="true", opened="true")
+    (made,) = await placed(client)
+    assert (made["id"], made["library_book_id"], made["ephemeral"]) == (doc["id"], "Postwar.epub", False)
+    assert (await client.post("/api/library/sync")).json()["imported"] == 0
+    assert len((await client.get("/api/docs")).json()) == 1 and names(folder) == ["Postwar.epub"]
+
+
+async def test_an_opened_file_that_comes_into_the_folder_later_keeps_its_place(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    doc = await add(client, name="download.epub", reuse="true", opened="true")
+    await _wait_until_all_ready(client)
+    await asyncio.sleep(0.1)
+    assert (await client.get(f"/api/docs/{doc['id']}")).json()["ephemeral"] is True and names(folder) == []
+    (folder / "Postwar.epub").write_bytes(_build_epub_bytes())
+    r = (await client.post("/api/library/sync")).json()
+    assert (r["imported"], r["moved"]) == (0, 1)
+    (made,) = (await client.get("/api/docs")).json()
+    assert (made["id"], made["library_book_id"], made["ephemeral"]) == (doc["id"], "Postwar.epub", False)
+
+
+async def test_opening_a_file_that_was_thrown_out_of_the_library_does_not_add_it(client, monkeypatch, folder, tmp_path):
+    await _configure_library(client, monkeypatch, folder, tmp_path)
+    first = await add(client)
+    await placed(client)
+    await client.delete(f"/api/docs/{first['id']}")
+    await add(client, reuse="true", opened="true")
+    await _wait_until_all_ready(client)
+    await client.post("/api/library/sync")
+    (doc,) = (await client.get("/api/docs")).json()
+    assert doc["ephemeral"] is True and doc["library_book_id"] is None

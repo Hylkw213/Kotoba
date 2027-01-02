@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kotoba_companion/player/audio_backend.dart';
 import 'package:kotoba_companion/player/player_controller.dart';
+import 'package:kotoba_companion/player/player_host.dart';
 import 'package:kotoba_companion/player/player_screen.dart';
 import 'package:kotoba_companion/player/player_store.dart';
 import 'package:kotoba_companion/protocol/kotoba_api.dart';
@@ -576,6 +577,55 @@ void main() {
         prefsInit: {'player.pos.e1': '{"ms":12345,"at":1}'},
       );
       expect(b.position, const Duration(milliseconds: 12345));
+    });
+
+    test(
+      'a file goes on where the streamed copy was, if that is newer',
+      () async {
+        Future<int> start(Map<String, String> places) async {
+          final b = FakeBackend();
+          await makeController(
+            b,
+            prefsInit: {
+              for (final e in places.entries) 'player.pos.${e.key}': e.value,
+            },
+          );
+          return b.position.inMilliseconds;
+        }
+
+        // The stream counts its own milliseconds: the sentence says where.
+        const stream = '{"ms":99000,"at":5,"sid":"s3","off":1.5}';
+        expect(await start({'stream-d1': stream}), 13500);
+        expect(
+          await start({'stream-d1': stream, 'e1': '{"ms":2000,"at":4}'}),
+          13500,
+        );
+        expect(
+          await start({'stream-d1': stream, 'e1': '{"ms":2000,"at":6}'}),
+          2000,
+        );
+        // A place that isn't in this file.
+        expect(
+          await start({
+            'stream-d1': '{"ms":99000,"at":5,"sid":"elsewhere","off":1.5}',
+            'e1': '{"ms":2000,"at":4}',
+          }),
+          2000,
+        );
+      },
+    );
+
+    test('a place in a file is the place in its other copies too', () async {
+      final b = FakeBackend();
+      final c = await makeController(b);
+      await c.play();
+      b.emitPosition(6500);
+      await Future<void>.delayed(Duration.zero);
+      await c.pause();
+      await Future<void>.delayed(Duration.zero);
+      expect(c.store.position('e1')!.ms, 6500);
+      final stream = c.store.position(PlayerHost.streamId('d1'))!;
+      expect((stream.sentenceId, stream.offsetS), ('s2', 1.5));
     });
 
     test('pause pushes sentence + offset; chapter change pushes too', () async {

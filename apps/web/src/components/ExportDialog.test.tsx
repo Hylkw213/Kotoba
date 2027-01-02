@@ -95,6 +95,13 @@ describe("findMatchingExport", () => {
     expect(findMatchingExport([whole, part], { ...SETTINGS, chapterIds: ["c3"] })).toBeNull();
   });
 
+  it("ignores one made before the book's text, language or skipped parts changed", () => {
+    const old = item({ job_id: "old", outdated: true });
+    expect(findMatchingExport([old], SETTINGS)).toBeNull();
+    const now = item({ job_id: "now", status: "cancelled", outdated: false });
+    expect(findMatchingExport([old, now], SETTINGS)).toBe(now);
+  });
+
   it("returns null when there is nothing matching", () => {
     expect(findMatchingExport([], SETTINGS)).toBeNull();
   });
@@ -202,6 +209,12 @@ describe("ExportDialog chapters", () => {
     expect(vi.mocked(api.createExport).mock.calls).toEqual([
       ["d", { format: "m4b", include_skippable: false, chapter_ids: ["c1", "c2"] }],
     ]);
+  });
+
+  it("says why an export can't start, without the error's class name", async () => {
+    vi.mocked(api.createExport).mockRejectedValue(Object.assign(new Error("The disk is full"), { name: "ApiError" }));
+    await click(start());
+    expect(container.querySelector(".ui-error-text")?.textContent).toBe("The disk is full");
   });
 
   it("can't export an empty selection", async () => {

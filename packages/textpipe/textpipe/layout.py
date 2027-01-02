@@ -17,8 +17,9 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from .extract import Box, Page, RawDocument
-from .structure import _title_matches_box
+from .extract import Box, Page, RawDocument, modal_font_size
+from .structure import _names_a_chapter, _title_matches_box
+from .text_reader import _numbered_heading
 
 DROP_CLASSES = {"page-header", "page-footer", "picture", "formula"}
 # "metadata" is the EPUB-only front-matter kind (copyright-page,
@@ -43,16 +44,21 @@ CODE_CLASSES = {"code"}
 # chunked like a caption, but gated by the global skip_credits app setting
 # (api/web, not a per-document toggle) rather than a PipelineOptions field.
 CREDIT_CLASSES = {"credit"}
+HEADING_CLASSES = {"title", "section-header"}
 SPEAK_CLASSES = {"title", "section-header", "text", "list-item"}
 
 _ROMAN_RE = re.compile(r"^[ivxlcdm]+$", re.IGNORECASE)
 _DIGITS_RE = re.compile(r"\d+")
+# "Chapter 3   41", "41  Chapter 3"
+_NUMBER_AND_PAGE_RE = re.compile(r"\d.*\s\d+$|^\d+\s.*\d")
+_BARE_NUMBER_RE = re.compile(r"^\d{1,4}$")
+_DAY_RE = re.compile(r"^(?:day|week|unit)\s+\d{1,3}\b", re.IGNORECASE)
 
 _PAGE_NUM_RES = [
     re.compile(r"^\d+$"),
     re.compile(r"^[ivxlcdm]+$", re.IGNORECASE),
     re.compile(r"^page\s+\d+$", re.IGNORECASE),
-    re.compile(r"^\d+\s*(?:of|/)\s*\d+$", re.IGNORECASE),
+    re.compile(r"^(?:page\s+)?\d+\s*(?:of|/)\s*\d+$", re.IGNORECASE),
     re.compile(r"^-\s*\d+\s*-$"),
 ]
 
@@ -92,6 +98,33 @@ def is_page_number_line(text: str) -> bool:
     return any(rx.match(t) for rx in _PAGE_NUM_RES)
 
 
+def is_chapter_heading(
+    text: str, size: float | None, body: float, times: int, page_number: bool = False
+) -> bool:
+    """Is this line a chapter's heading, though it looks like a running head
+    or a page number? "Chapter 1" and "Chapter 2" differ only in their number,
+    as running heads do, but each is there once in this size (``times``) and
+    in bigger type. ``page_number``: its number goes up with the pages."""
+    text = text.strip()
+    if times > 1 or not size or not body:
+        return False
+    if page_number and _NUMBER_AND_PAGE_RE.search(text):
+        return False
+    if is_page_number_line(text):
+        # "III" in big capitals and a big "3" are chapters, "iii" is the page's
+        chapter = (text.isupper() and _ROMAN_RE.match(text)) or (_BARE_NUMBER_RE.match(text) and not page_number)
+        return size >= 1.5 * body and bool(chapter)
+    if size >= 1.5 * body:
+        return True
+    return size >= 1.15 * body and (
+        _names_a_chapter(text)
+        or _numbered_heading(text) is not None
+        or bool(_DAY_RE.match(text))
+        # a diary's "Monday 7 March"
+        or (bool(_DIGITS_RE.search(text)) and not page_number)
+    )
+
+
 def _normalize_for_hash(text: str) -> str:
     t = _DIGITS_RE.sub("#", text.strip().lower())
     tokens = [
@@ -124,11 +157,18 @@ def _band_candidates(page: Page) -> tuple[Box | None, Box | None]:
     return top_candidate, bottom_candidate
 
 
+def _text_and_size(box: Box) -> tuple[str, int]:
+    """A small "Chapter 1" over the chapter's other pages isn't its heading."""
+    return box.raw_text, round(box.max_fontsize or 0)
+
+
 def strip_running_headers_footers(raw: RawDocument) -> None:
     """Mutates raw in place: marks repeated header/footer band boxes as dropped."""
     n_pages = len(raw.pages)
     if n_pages < 3:
         return
+    body = modal_font_size(raw)
+    top_texts: Counter[tuple] = Counter()
     top_hashes: Counter[str] = Counter()
     bottom_hashes: Counter[str] = Counter()
     per_page: list[tuple[Box | None, Box | None]] = []
@@ -136,24 +176,58 @@ def strip_running_headers_footers(raw: RawDocument) -> None:
         top, bottom = _band_candidates(page)
         per_page.append((top, bottom))
         if top is not None:
+            top_texts[_text_and_size(top)] += 1
             top_hashes[_normalize_for_hash(top.raw_text)] += 1
         if bottom is not None:
             bottom_hashes[_normalize_for_hash(bottom.raw_text)] += 1
 
     top_repeated = {
-        h for h, c in top_hashes.items() if h and c / n_pages > _REPEAT_THRESHOLD
+        h for h, c in top_hashes.items() if h and c > 1 and c / n_pages > _REPEAT_THRESHOLD
     }
     bottom_repeated = {
-        h for h, c in bottom_hashes.items() if h and c / n_pages > _REPEAT_THRESHOLD
+        h for h, c in bottom_hashes.items() if h and c > 1 and c / n_pages > _REPEAT_THRESHOLD
     }
 
-    for top, bottom in per_page:
-        if top is not None and _normalize_for_hash(top.raw_text) in top_repeated:
+    for page, (top, bottom) in zip(raw.pages, per_page):
+        if (
+            top is not None
+            and _normalize_for_hash(top.raw_text) in top_repeated
+            and not (
+                top.boxclass in HEADING_CLASSES
+                and not page.full_ocred  # its type size is a guess
+                and is_chapter_heading(top.raw_text, top.max_fontsize, body, top_texts[_text_and_size(top)])
+            )
+        ):
             top.role = "drop"
             top.drop_reason = "running-header"
         if bottom is not None and _normalize_for_hash(bottom.raw_text) in bottom_repeated:
             bottom.role = "drop"
             bottom.drop_reason = "running-footer"
+
+
+def _has_neighbour(box: Box, page: Page) -> bool:
+    """Is there something beside this box? Then a big number is a step or a
+    figure in a diagram, not a chapter."""
+    middle = (box.bbox[1] + box.bbox[3]) / 2
+    return any(
+        other is not box and other.role != "drop" and other.bbox[1] <= middle <= other.bbox[3] for other in page.boxes
+    )
+
+
+def _demote_lone_numbers(raw: RawDocument) -> None:
+    """A big "42" over "countries took part" is text. A chapter's number stands
+    at the top of a page, or is one of a row."""
+    found = [
+        (int(text), box, page)
+        for page in raw.pages
+        if not page.full_ocred
+        for box in page.boxes
+        if box.role != "drop" and box.boxclass in HEADING_CLASSES and _BARE_NUMBER_RE.match(text := box.raw_text.strip())
+    ]
+    numbers = {n for n, _, _ in found}
+    for n, box, page in found:
+        if box.bbox[1] > page.height * 0.2 and not numbers & {n - 1, n + 1}:
+            box.boxclass = "text"
 
 
 def strip_page_number_lines(box: Box) -> None:
@@ -561,6 +635,9 @@ def classify(raw: RawDocument) -> None:
 
     strip_running_headers_footers(raw)
 
+    _demote_lone_numbers(raw)
+
+    body = modal_font_size(raw)
     for page in raw.pages:
         for box in page.boxes:
             if box.role == "drop":
@@ -572,7 +649,13 @@ def classify(raw: RawDocument) -> None:
             # every figure silently vanished from the document.)
             if box.boxclass in IMAGE_CLASSES:
                 continue
-            strip_page_number_lines(box)
+            if not (  # a chapter that is only called "III" or "3"
+                box.boxclass in (*HEADING_CLASSES, "text")
+                and not page.full_ocred
+                and not (_BARE_NUMBER_RE.match(box.raw_text.strip()) and _has_neighbour(box, page))
+                and is_chapter_heading(box.raw_text, box.max_fontsize, body, 1)
+            ):
+                strip_page_number_lines(box)
             if not box.raw_text.strip():
                 box.role = "drop"
                 box.drop_reason = box.drop_reason or "empty-after-page-number-strip"

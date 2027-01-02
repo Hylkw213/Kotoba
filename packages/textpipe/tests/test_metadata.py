@@ -75,3 +75,16 @@ def test_pdf_author(tmp_path):
 def test_raw_document_carries_series(tmp_path):
     p = _book(tmp_path, '<meta name="calibre:series" content="S"/>')
     assert extract_epub(p).metadata["series"] == "S"
+
+
+def test_wrapped_title_author_and_series_are_on_one_line(tmp_path):
+    p = _book(
+        tmp_path,
+        '<meta property="belongs-to-collection">The Long\n    Series</meta>',
+        title="A Title\n      Wrapped",
+        authors=["Jane\n   Doe"],
+    )
+    m = read_metadata(p)
+    assert (m["title"], m["author"], m["series"]) == ("A Title Wrapped", "Jane Doe", "The Long Series")
+    raw = extract_epub(p).metadata
+    assert (raw["title"], raw["authors"], raw["series"]) == ("A Title Wrapped", ["Jane Doe"], "The Long Series")

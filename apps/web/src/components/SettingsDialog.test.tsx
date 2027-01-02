@@ -809,7 +809,7 @@ describe("SettingsDialog", () => {
 
     expect(
       container.querySelector(".settings-group .settings-error")?.textContent,
-    ).toContain("LIBRARY_MOUNT_DIR");
+    ).toBe("path is not under LIBRARY_MOUNT_DIR -- edit .env and restart");
     // Convention (matching the VRAM-reserve field): the bad value stays in
     // the input rather than reverting, so the user can see/fix what they typed.
     expect(input.value).toBe("/etc/not-allowed");
