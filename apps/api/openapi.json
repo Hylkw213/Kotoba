@@ -1470,6 +1470,11 @@
             "title": "Text Damaged",
             "type": "boolean"
           },
+          "text_growing": {
+            "default": false,
+            "title": "Text Growing",
+            "type": "boolean"
+          },
           "text_version": {
             "anyOf": [
               {

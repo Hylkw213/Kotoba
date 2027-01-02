@@ -101,7 +101,7 @@ function makeFixture(): { doc: Document; text: DocumentText; chunks: Chunk[] } {
     voice_id: "af_heart",
     speed: 1.0,
     learning: false,
-    text_damaged: false,
+    text_damaged: false, text_growing: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,

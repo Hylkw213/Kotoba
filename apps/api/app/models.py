@@ -65,6 +65,8 @@ class Document(BaseModel):
     # The voice (of engine "recording") of the person who reads this book, also
     # while another one is chosen; null until it can be used.
     recording_voice_id: str | None = None
+    # Its text is still being made from its audiobook: it gets longer.
+    text_growing: bool = False
     speed: float = 1.0
     skip_captions: bool = False
     skip_footnotes: bool = False

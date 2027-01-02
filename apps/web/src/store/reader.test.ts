@@ -20,7 +20,7 @@ const baseDoc: Document = {
   voice_id: null,
   speed: 1,
   learning: false,
-  text_damaged: false,
+  text_damaged: false, text_growing: false,
   skip_captions: false,
   skip_footnotes: false,
   skip_tables: false,
