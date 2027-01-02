@@ -63,6 +63,7 @@ import json
 import logging
 import os
 import shutil
+import tempfile
 import threading
 import time
 import uuid
@@ -124,6 +125,11 @@ class MissingProgramError(Exception):
 
     def __init__(self, program: str) -> None:
         super().__init__(f"{program} isn't installed")
+
+
+# No more audio is made on a disk with less than this: the database, and moving
+# books off it, need some.
+KEPT_FREE_BYTES = 50_000_000
 
 
 class AudioWriteError(OSError):
@@ -529,6 +535,9 @@ async def write(
             try:
                 audio_locations.ensure(doc_dir)
                 d.mkdir(parents=True, exist_ok=True)
+                free = disk_space.free_bytes(d)
+                if free is not None and free < KEPT_FREE_BYTES:
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 tmp_opath.write_bytes(opus_bytes)
                 tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
                 target = _landing_dir(d, chunk_id, engine_id, voice_id, text_hash)
@@ -550,7 +559,13 @@ async def write(
                         pass
                 if not doc_dir.exists():
                     raise DocumentDeleted(f"document {doc_id!r} has been deleted") from exc
-                raise AudioWriteError(exc, d) from exc
+                failed = AudioWriteError(exc, audio_locations.saves_to(doc_dir))
+                # A first part that didn't fit: the book isn't bound to a full drive.
+                try:
+                    audio_locations.leave_if_empty(doc_dir)
+                except OSError:
+                    pass
+                raise failed from exc
         return d / f"{chunk_id}.opus"
 
     # In a thread: `AUDIO_DELETE_LOCK` can be held for a while. A cancel
@@ -1025,6 +1040,29 @@ async def ensure_padded(
     return ppath
 
 
+async def padded_bytes(
+    doc_id: str, engine_id: str, voice_id: str, speed: float, chunk_id: str,
+    ext: Literal["webm", "opus"], pad_ms: int,
+) -> bytes:
+    """`ensure_padded`'s file. What is made can be played also when its drive
+    has no room for that file, or is read-only."""
+    args = doc_id, engine_id, voice_id, speed, chunk_id
+    try:
+        # Read now, not while sending: it could be gone by then.
+        return await asyncio.to_thread((await ensure_padded(*args, ext, pad_ms)).read_bytes)
+    except AudioWriteError as exc:
+        opath = opus_path(*args)
+        part = await asyncio.to_thread(read_part, opath)
+        _path, gain = await asyncio.to_thread(_levelled_path, opath, pad_ms, ext, part)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / f"part.{ext}"
+                await pad_opus_to_file(_louder(part.opus, gain), out, pad_ms, "webm" if ext == "webm" else "ogg")
+                return await asyncio.to_thread(out.read_bytes)
+        except OSError:
+            raise exc from None
+
+
 def _levelled_path(opath: Path, pad_ms: int, ext: str, part: Part | None = None) -> tuple[Path, float]:
     """The padded file's path and the gain in it (`voice_levels`), which is
     in the name so another gain is never served from the cache."""
@@ -1054,8 +1092,7 @@ async def padded_opus_bytes(
         )
         if padded is not None:
             return padded
-    path = await ensure_padded(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
-    return await asyncio.to_thread(path.read_bytes)
+    return await padded_bytes(doc_id, engine_id, voice_id, speed, chunk_id, "opus", pad_ms)
 
 
 # Marker (in the docs dir) that `remove_saved_padded_opus_sync` has run.

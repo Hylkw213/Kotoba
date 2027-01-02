@@ -72,7 +72,7 @@ def test_a_full_disk_is_found_in_the_cause_chain():
 
 
 def test_the_message_is_plain_and_names_the_free_space(monkeypatch):
-    monkeypatch.setattr(disk_space, "free_bytes", lambda: 3 * 1024 * 1024)
+    monkeypatch.setattr(disk_space, "free_bytes", lambda *_: 3 * 1024 * 1024)
     text = disk_space.describe()
     assert text.startswith("The disk is full: free some space")
     assert "3 MB free" in text
@@ -246,7 +246,9 @@ CHUNK = {"id": "chunk-00000", "text": "Hello there friend", "text_hash": "hash-1
 
 
 @needs_ffmpeg
-async def test_the_players_webm_says_the_disk_is_full(client, monkeypatch):
+@pytest.mark.parametrize("temp_full", [False, True])
+async def test_the_player_plays_what_is_made_on_a_full_disk(client, monkeypatch, temp_full):
+    """Without saving the padded copy; only with no room anywhere it says why not."""
     db = client.app.state.db
     await write(
         db,
@@ -269,7 +271,7 @@ async def test_the_players_webm_says_the_disk_is_full(client, monkeypatch):
     real_exec = audio_store.asyncio.create_subprocess_exec
 
     async def ffmpeg_on_a_full_disk(*args, **kwargs):
-        out = next((a for a in args if str(a).endswith(".tmp")), None)
+        out = next((a for a in args if str(a).endswith(".tmp") or temp_full and str(a).endswith("part.webm")), None)
         if out is None:
             return await real_exec(*args, **kwargs)
         return await real_exec(
@@ -278,6 +280,11 @@ async def test_the_players_webm_says_the_disk_is_full(client, monkeypatch):
 
     monkeypatch.setattr(audio_store.asyncio, "create_subprocess_exec", ffmpeg_on_a_full_disk)
     r = await client.get(f"/api/docs/{DOC_ID}/audio/{CHUNK['id']}.webm?e=kokoro&v=af_heart&s=1.0")
+    if not temp_full:
+        assert r.status_code == 200 and r.content.startswith(b"\x1a\x45\xdf\xa3")  # WebM
+        assert disk_space.current() is None  # nothing waits
+        assert not list(audio_store.chunk_audio_dir(DOC_ID, "kokoro", "af_heart", 1.0).glob("*.tmp"))
+        return
     assert r.status_code == 507, r.text
     assert r.json()["detail"].startswith("The disk is full"), r.text
     assert disk_space.current() is not None

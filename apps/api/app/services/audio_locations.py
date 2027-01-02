@@ -231,12 +231,20 @@ def location_of(doc_dir: Path) -> str:
     return INTERNAL
 
 
-def _next_location(doc_dir: Path) -> str:
+def next_location(doc_dir: Path) -> str:
     """Where audio made now would go (`ensure`)."""
     s = state()
     if s.default == INTERNAL or links_in(doc_dir) or any(_has_files(doc_dir / k) for k in KINDS):
         return location_of(doc_dir)
-    return s.default
+    default = find(s.default)
+    return INTERNAL if default is None or os.path.normcase(default.path) in _down else default.id
+
+
+def saves_to(doc_dir: Path) -> Path:
+    """The folder a failed save was for, on its own drive. Also when the book
+    didn't get its place there, because of that same failure."""
+    location = None if links_in(doc_dir) else find(next_location(doc_dir))
+    return Path(os.path.realpath(location.path if location else doc_dir / "audio"))
 
 
 def hold(doc_id: str, seconds: float) -> bool:
@@ -244,7 +252,7 @@ def hold(doc_id: str, seconds: float) -> bool:
     while. Returns whether others can go on, on another location."""
     if not state().locations:
         return False
-    _held[_next_location(get_docs_dir() / doc_id)] = time.monotonic() + seconds
+    _held[next_location(get_docs_dir() / doc_id)] = time.monotonic() + seconds
     return True
 
 
@@ -252,7 +260,12 @@ def held(doc_id: str) -> bool:
     now = time.monotonic()
     for at in [at for at, until in _held.items() if until <= now]:
         del _held[at]
-    return bool(_held) and _next_location(get_docs_dir() / doc_id) in _held
+    return bool(_held) and next_location(get_docs_dir() / doc_id) in _held
+
+
+def location_at(path: Path) -> Location | None:
+    """The location `path` (resolved) is in; None also for Kotoba's own folder."""
+    return next((x for x in state().locations if path.is_relative_to(os.path.realpath(x.path))), None)
 
 
 def check_not_away(doc_id: str) -> None:
@@ -276,7 +289,14 @@ def describe_away(doc_dir: Path) -> str:
 
 
 def _has_files(top: Path) -> bool:
-    return any(files for _root, _dirs, files in os.walk(top))
+    """Also when it can't be read (a failing drive): what seems empty is deleted."""
+    unread: list[OSError] = []
+
+    def failed(exc: OSError) -> None:
+        if not isinstance(exc, FileNotFoundError):
+            unread.append(exc)
+
+    return any(files or unread for _root, _dirs, files in os.walk(top, onerror=failed)) or bool(unread)
 
 
 def new_folder(location: Location, doc_id: str) -> Path:
@@ -354,7 +374,8 @@ def leave_if_empty(doc_dir: Path) -> bool:
     any more, and what is made next goes to the default location. Returns
     whether it left one. Call with `AUDIO_DELETE_LOCK` held."""
     links = links_in(doc_dir)
-    if links and not is_away(doc_dir) and not any(_has_files(doc_dir / k) for k in KINDS):
+    # Away after looking: the drive can go meanwhile.
+    if links and not any(_has_files(doc_dir / k) for k in KINDS) and not is_away(doc_dir):
         for link in links:
             remove_link(link)
         return True

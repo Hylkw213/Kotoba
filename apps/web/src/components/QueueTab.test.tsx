@@ -381,6 +381,18 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("hdd of q isn't connected");
   });
 
+  it("says a drive is full only of the books on it", async () => {
+    const disk_full = { kind: "full" as const, message: "hdd is full.", free_bytes: 0, away: { f: "hdd is full." } };
+    setGen(gen([item({ doc_id: "f" }), item({ doc_id: "q", state: "generating" })], { disk_full }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Preparing");
+    expect(container.querySelector('.dl-row[data-doc-id="f"]')!.textContent).toContain("Waits for its drive");
+    setGen(gen([item({ doc_id: "f" })], { disk_full }));
+    await rerender();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Disk full");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("hdd is full");
+  });
+
   describe("dragging an Up next row", () => {
     const row = (id: string) => container.querySelector<HTMLElement>(`.dl-row[data-doc-id="${id}"]`)!;
     const order = () => [...container.querySelectorAll(".dl-row")].map((r) => r.getAttribute("data-doc-id"));

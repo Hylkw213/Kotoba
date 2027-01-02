@@ -74,7 +74,7 @@ from app.config import card_later_engines, get_docs_dir
 from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
 from app.services import (
-    audio_locations, audio_store, chunk_pause, chunk_store, mixed_voices, part_synthesis, shutdown, text_checks, voice_levels,
+    audio_locations, audio_store, chunk_pause, chunk_store, disk_space, mixed_voices, part_synthesis, shutdown, text_checks, voice_levels,
 )
 from app.services.engines import EngineManager, EngineTooBigError, EngineVramWaitError, lost_engine
 from app.services.events import GLOBAL_TOPIC, EventBus
@@ -746,7 +746,7 @@ async def resume_interrupted_exports(
             continue
         if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / row["doc_id"]):
             waiting_for_drive[row["id"]] = row["doc_id"]
-            await _update_job(db, row["id"], status="pending", message="waiting for its drive")
+            await _update_job(db, row["id"], status="pending", message=audio_locations.describe_away(get_docs_dir() / row["doc_id"]))
             continue
         if only is not None and waiting_for_drive.pop(row["id"], None) is None:
             continue  # cancelled just now
@@ -767,7 +767,7 @@ async def resume_interrupted_exports(
             )
             continue
         if engine_id in card_later_engines():
-            await _update_job(db, row["id"], status="pending", message="waiting for the graphics card")
+            await _update_job(db, row["id"], status="pending", message="Waiting for the graphics card")
             continue
         await _update_job(db, row["id"], status="running", message="resuming")
         _spawn_export(
@@ -1106,7 +1106,15 @@ async def _run_export(
         logger.exception("export failed for doc %s", doc_id)
         doc_dir = get_docs_dir() / doc_id
         away = await asyncio.to_thread(audio_locations.is_away, doc_dir)  # else it is ffmpeg's text
-        error = audio_locations.describe_away(doc_dir) if away else str(exc)
+        if away:
+            error = audio_locations.describe_away(doc_dir)
+        elif disk_space.is_storage_error(exc):
+            own = isinstance(exc, sqlite3.Error)  # the database
+            # The book can have lost its place on the drive since (`leave_if_empty`).
+            folder = get_docs_dir() if own else getattr(exc, "folder", None) or doc_dir / "exports"
+            error = disk_space.describe_at(exc, folder, "and try again")
+        else:
+            error = str(exc)
         snapshot = None
         if tracker is not None:
             tracker.set_stage("failed", error)
@@ -1126,6 +1134,12 @@ async def _tidy(db: Database, bus: EventBus, doc_id: str, parts_dir: Path) -> No
         audio_locations.unsure.add(doc_id)  # `tidy_book`, when it is back
     if await leave_place(db, doc_id):
         await bus.publish(GLOBAL_TOPIC, "storage.changed", {"reason": "locations"})
+
+
+async def is_running(db: Database, doc_id: str) -> bool:
+    return bool(await db.execute_fetchall(
+        "SELECT 1 FROM jobs WHERE doc_id = ? AND kind = 'export' AND status IN ('pending','running') LIMIT 1", (doc_id,)
+    ))
 
 
 async def tidy_book(db: Database, doc_id: str) -> None:
@@ -1152,9 +1166,7 @@ async def leave_place(db: Database, doc_id: str) -> bool:
             return audio_locations.leave_if_empty(get_docs_dir() / doc_id)
 
     try:
-        if await db.execute_fetchall(
-            "SELECT 1 FROM jobs WHERE doc_id = ? AND kind = 'export' AND status IN ('pending','running')", (doc_id,)
-        ):
+        if await is_running(db, doc_id):
             return False  # it uses the place, also when the app stops now
         return await asyncio.to_thread(leave)
     except Exception:  # noqa: BLE001

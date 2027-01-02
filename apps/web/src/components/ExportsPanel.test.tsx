@@ -198,6 +198,17 @@ describe("ExportsPanel Send to phone", () => {
     delete (window as unknown as { kotobaDesktop?: unknown }).kotobaDesktop;
   });
 
+  it("says what a waiting export waits for, and cancels it", async () => {
+    install(null);
+    const waiting = { ...doneItem, status: "pending", message: "hdd isn't connected.", download_url: null };
+    vi.mocked(api.listExports).mockResolvedValue([waiting] as never);
+    const cancel = vi.spyOn(api, "cancelExport").mockResolvedValue(undefined as never);
+    await mount();
+    expect(container.textContent).toContain("hdd isn't connected.");
+    await act(async () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Cancel")!.click());
+    expect(cancel).toHaveBeenCalledWith("job-1");
+  });
+
   it("is hidden without a bridge or without paired phones", async () => {
     install(null);
     await mount();

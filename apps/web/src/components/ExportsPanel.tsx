@@ -615,6 +615,15 @@ function ExportItemRow({
         </div>
       )}
 
+      {item.status === "pending" && item.message && (
+        <div className="exports-item-error-row">
+          <span className="exports-item-missing-label">{item.message}</span>
+          <Button size="sm" className="exports-item-retry" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      )}
+
       {isDelivered(item) && (
         <div className="exports-item-error-row">
           <span className="exports-item-missing-label">On your phone · removed from this computer</span>

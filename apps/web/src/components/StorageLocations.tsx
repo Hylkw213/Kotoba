@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as api from "../api/client";
 import { globalEventsUrl, subscribeToEvents } from "../api/sse";
-import type { StorageDoc, StorageDrive, StorageLocation, StorageLocations as Locations } from "../api/types";
+import type { StorageDoc, StorageDrive, StorageLocation, StorageLocations as Locations, StorageMove } from "../api/types";
 import { getDesktopBridge } from "../lib/desktop";
 import { formatBytes } from "../lib/format";
 import {
@@ -126,6 +126,12 @@ export function StorageLocations({
   };
   const moving = data.moves.find((m) => m.state === "moving");
   const waiting = data.moves.filter((m) => m.state === "waiting");
+  // One message for all that went wrong the same way: a full drive stops every book.
+  const failures = new Map<string, StorageMove[]>();
+  for (const m of data.moves.filter((m) => m.state === "failed")) {
+    const why = `${m.to} ${m.error?.replace(/[\d.]+ [GM]B/g, "")}`;
+    failures.set(why, [...(failures.get(why) ?? []), m]);
+  }
   const on = (id: string) => docs.filter((d) => (d.location_id ?? INTERNAL) === id);
   const name = (id: string) => data.locations.find((l) => l.id === id)?.name ?? "another drive";
   const fallback = data.locations.find((l) => l.is_default && !l.available);
@@ -187,22 +193,22 @@ export function StorageLocations({
           connected.
         </Notice>
       )}
-      {data.moves
-        .filter((m) => m.state === "failed")
-        .map((m) => (
+      {[...failures.values()].map((of) => (
           <Notice
-            key={m.doc_id}
+            key={of[0].doc_id}
             className="storage-places-move"
             status="error"
             role="alert"
             action={
-              <Button size="sm" onClick={() => act(() => move([m.doc_id], m.to))}>
+              <Button size="sm" onClick={() => act(() => move(of.map((m) => m.doc_id), of[0].to))}>
                 Try again
               </Button>
             }
-            onDismiss={() => void cancelMove(m.doc_id)}
+            onDismiss={() => void Promise.all(of.map((m) => cancelMove(m.doc_id)))}
           >
-            {m.title} wasn’t moved: {m.error}
+            {of.length === 1
+              ? `${of[0].title} wasn’t moved: ${of[0].error}`
+              : `${books(of.length)} weren’t moved to ${name(of[0].to)}. The first, ${of[0].title}: ${of[0].error}`}
           </Notice>
         ))}
       {emptying && (

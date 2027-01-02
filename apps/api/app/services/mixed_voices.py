@@ -112,8 +112,14 @@ def _load(path: Path) -> dict[str, Any]:
 
 def _save_state(doc_id: str, state: dict[str, Any]) -> None:
     if (get_docs_dir() / doc_id).is_dir():  # never brings a deleted book's folder back
-        audio_locations.ensure(get_docs_dir() / doc_id)
-        _save(_state_path(doc_id), state)
+        doc_dir = get_docs_dir() / doc_id
+        try:
+            audio_locations.ensure(doc_dir)
+            _save(_state_path(doc_id), state)
+        except audio_locations.AudioAway:
+            raise
+        except OSError as exc:  # says which drive
+            raise audio_store.AudioWriteError(exc, audio_locations.saves_to(doc_dir)) from exc
 
 
 def _save(path: Path, state: dict[str, Any]) -> None:

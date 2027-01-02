@@ -568,9 +568,7 @@ async def get_chunk_webm(
         pad_ms = (await _tail_pauses(request, doc_id, e))[chunk_id]
         for _ in range(2):  # it can get another voice this very moment (#161)
             try:
-                path = await audio_store.ensure_padded(doc_id, e, v, s, chunk_id, "webm", pad_ms)
-                # Read now, not while sending: it could be gone by then.
-                audio = await asyncio.to_thread(path.read_bytes)
+                audio = await audio_store.padded_bytes(doc_id, e, v, s, chunk_id, "webm", pad_ms)
                 return Response(audio, media_type="audio/webm", headers=_PADDED_CACHE_HEADERS)
             except FileNotFoundError:
                 continue
@@ -682,10 +680,9 @@ async def get_chunk_bundle(
                 try:
                     audio, meta = await asyncio.to_thread(_read_part, doc_id, e, v, s, cid, pad_ms, silence)
                     if audio is None:
-                        path = await audio_store.ensure_padded(doc_id, e, v, s, cid, "opus", pad_ms)
-                        audio = await asyncio.to_thread(path.read_bytes)
+                        audio = await audio_store.padded_bytes(doc_id, e, v, s, cid, "opus", pad_ms)
                         if (await asyncio.to_thread(_read_part, doc_id, e, v, s, cid, pad_ms, None))[1] != meta:
-                            raise FileNotFoundError(path)  # another voice's by now: asked for again
+                            raise FileNotFoundError(cid)  # another voice's by now: asked for again
                 except (OSError, ValueError):
                     # Gone since the readiness check (pruned, re-synthesized).
                     yield _bundle_frame({"id": cid, "status": "pending"})

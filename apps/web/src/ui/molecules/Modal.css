@@ -39,6 +39,8 @@
 
   .modal-header h2 {
     margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
     font-size: var(--font-size-2xl);
     font-weight: var(--weight-bold);
     letter-spacing: -0.01em;
