@@ -67,4 +67,6 @@ export interface ExportListItem {
    * or `status: "delivered"` marks a delivered export. */
   delivered_at?: string | null;
   file_present?: boolean;
+  /** With `missing`: the file is on a drive that isn't connected. */
+  away?: boolean;
 }

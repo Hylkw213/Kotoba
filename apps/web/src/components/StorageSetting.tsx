@@ -46,7 +46,7 @@ export function StorageSetting({ saver: { settings, save, errorFor } }: { saver:
         <LibraryFilesSetting />
       </SettingsGroup>
 
-      <SettingsGroup title="Audio on this computer">
+      <SettingsGroup title="Audio on this computer" note="To keep audio on another drive, open Storage in the sidebar.">
         <StorageAudioList />
       </SettingsGroup>
     </>

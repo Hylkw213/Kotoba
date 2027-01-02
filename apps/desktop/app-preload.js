@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("kotobaDesktop", {
   // Resolves to an absolute path, or null if the user cancelled (or the
   // main process rejected the choice -- see main.js's handler).
   pickFolder: (defaultPath) => ipcRenderer.invoke("kotoba:pick-folder", defaultPath),
+  // The same for a place to keep audio (Storage), which can be on any drive.
+  pickStorageFolder: () => ipcRenderer.invoke("kotoba:pick-storage-folder"),
   // First start: makes ~/Kotoba Books for someone without a books folder and
   // resolves to its path.
   makeBooksFolder: () => ipcRenderer.invoke("kotoba:make-books-folder"),

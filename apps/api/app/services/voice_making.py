@@ -11,12 +11,13 @@ import httpx
 from fastapi import FastAPI
 
 from app.config import card_later_engines, get_docs_dir
-from app.services import audio_store, later_packages, mixed_voices, part_synthesis, text_checks
+from app.services import audio_locations, audio_store, later_packages, mixed_voices, part_synthesis, text_checks
 from app.services.engines import EngineManager, EngineTooBigError, EngineUnreachableError, lost_engine
 from app.services.mixed_voices import Voice
 
 _log = logging.getLogger(__name__)
 
+AWAY_CHECK_S = 5.0  # how often to see whether the book's drive is back
 TRY_AGAIN_AFTER_S = (2.0, 10.0)  # a part is tried once more than this has entries
 GIVE_UP_AFTER = 3
 
@@ -101,6 +102,10 @@ async def _make_pending(app: FastAPI, doc_id: str) -> None:
     failed_in_a_row = 0
     while True:
         pending = (await asyncio.to_thread(mixed_voices.load_state, doc_id))["pending"]
+        # After reading it: without its drive a book has none.
+        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id):
+            await asyncio.sleep(AWAY_CHECK_S)
+            continue
         if not pending or await _book_voice(app, doc_id) is None:
             # The last part a queued book waited for can be one made here.
             await app.state.scheduler.complete_if_finished(doc_id)
@@ -141,6 +146,8 @@ async def _make_pending(app: FastAPI, doc_id: str) -> None:
             _log.warning("making %s of %r in %r failed (%d)", chunk_id, doc_id, voice, n + 1, exc_info=n == 0)
             if not (get_docs_dir() / doc_id).is_dir():
                 return
+            if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id):
+                continue  # waits for it
             engines = app.state.engines
             if lost_engine(exc) and engines.has_answered(voice[0]) and not await engines.wait_until_back(voice[0]):
                 # Not started again (ADR 56): none of the others can be made either.

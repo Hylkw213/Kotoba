@@ -459,6 +459,59 @@ class DiskFull(BaseModel):
     # Kotoba to go on preparing audio (12 MB free)."
     message: str
     free_bytes: int | None = None
+    # A drive isn't connected: what to say about each book that waits for it.
+    # None: it is about all books.
+    away: dict[str, str] | None = None
+
+
+class StorageLocation(BaseModel):
+    """A place audio is kept: see `services/audio_locations.py`."""
+
+    id: str  # "internal" is Kotoba's own folder
+    name: str
+    path: str
+    is_default: bool  # where the audio of a book that has none yet goes
+    available: bool  # its drive is connected
+    same_drive_as: str | None = None  # an earlier location in the list
+    free_bytes: int | None = None
+    total_bytes: int | None = None
+    books: int = 0
+
+
+class StorageMove(BaseModel):
+    doc_id: str
+    title: str
+    to: str
+    state: Literal["moving", "waiting", "failed"]
+    # Only of the one that is moving.
+    done_bytes: int = 0
+    total_bytes: int = 0
+    error: str | None = None
+
+
+class StorageLocations(BaseModel):
+    locations: list[StorageLocation]
+    moves: list[StorageMove]
+
+
+class StorageDrive(BaseModel):
+    """A mounted drive audio isn't kept on yet: see `services/drives.py`."""
+
+    path: str
+    name: str
+    free_bytes: int
+    total_bytes: int
+
+
+class StorageLocationAdd(BaseModel):
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class StorageMoveRequest(BaseModel):
+    doc_ids: list[str] = Field(default=[], max_length=100_000)
+    # Every book on this location too, also those in the Trash.
+    all_from: str | None = None
+    to: str
 
 
 class GenerationState(BaseModel):

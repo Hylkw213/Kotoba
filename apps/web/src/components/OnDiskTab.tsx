@@ -12,6 +12,10 @@
  * too, so they get their own part of the bar and a short list under the
  * table, each with a delete: a book can have an export and no other audio.
  *
+ * Above the table are the drives audio is kept on (`StorageLocations`); with
+ * more than one, clicking one shows only its books, and the selected
+ * books can be moved to another.
+ *
  * Each row names the voice (and voice model) the audio was made with, its
  * status and size, and can delete the audio (asks inline first). A
  * checkbox column selects books (the header one: every shown book) for
@@ -26,6 +30,7 @@ import type { Document, Engine, StorageAudio, StorageDoc, StorageVoice } from ".
 import { useReaderStore } from "../store/reader";
 import { CoverThumb } from "./CoverThumb";
 import { IconNavTrash } from "../ui/icons";
+import { MoveAudioDialog, StorageLocations, useStorageLocations } from "./StorageLocations";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
 import {
@@ -45,7 +50,8 @@ import {
 const REFRESH_MS = 30_000;
 const THROTTLE_MS = 1_500;
 
-export type DiskGroup = "ready" | "partial" | "listening";
+/** `away`: on a drive that isn't connected, so how much there is isn't known. */
+export type DiskGroup = "ready" | "partial" | "listening" | "away";
 
 export interface DiskBook {
   doc: StorageDoc;
@@ -64,7 +70,7 @@ function complete(v: StorageVoice): boolean {
 /** Sorts the books with audio into the three sections (exported for tests). */
 export function classify(docs: StorageDoc[], queuedIds: Set<string>): DiskBook[] {
   return docs
-    .filter((d) => d.audio_bytes > 0)
+    .filter((d) => d.audio_bytes > 0 || d.away)
     .map((doc) => {
       const voices = [...doc.voices].sort((a, b) => b.chunks_ready - a.chunks_ready);
       const plays = doc.plays ?? [];
@@ -78,7 +84,7 @@ export function classify(docs: StorageDoc[], queuedIds: Set<string>): DiskBook[]
       if (doc.chunks_total && (plays.length > 0 || doc.unused_bytes))
         fraction = Math.min(1, plays.reduce((n, p) => n + p.parts, 0) / doc.chunks_total);
       const group: DiskGroup =
-        fraction >= 1 ? "ready" : doc.downloaded || queuedIds.has(doc.doc_id) ? "partial" : "listening";
+        doc.away ? "away" : fraction >= 1 ? "ready" : doc.downloaded || queuedIds.has(doc.doc_id) ? "partial" : "listening";
       return { doc, group, main, fraction };
     });
 }
@@ -124,7 +130,12 @@ export function OnDiskTab({
   // once, so a delete answers immediately (the listing can take a moment).
   const [removing, setRemoving] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [bulk, setBulk] = useState<"confirm-delete" | "prepare" | null>(null);
+  const [bulk, setBulk] = useState<"confirm-delete" | "prepare" | "move" | null>(null);
+  const [place, setPlace] = useState<string | null>(null);
+  const storage = useStorageLocations();
+  const locations = storage.data?.locations ?? [];
+  const severalPlaces = locations.length > 1;
+  const placeOf = (d: StorageDoc) => d.location_id ?? "internal";
   const [bulkError, setBulkError] = useState<string | null>(null);
   const [confirmExport, setConfirmExport] = useState<string | null>(null);
   const [removingExports, setRemovingExports] = useState<Set<string>>(() => new Set());
@@ -190,12 +201,14 @@ export function OnDiskTab({
     setRemoving((prev) => new Set([...prev, ...ids]));
     const failed: string[] = [];
     let playing = false;
+    let away = false;
     for (const id of ids) {
       try {
         await api.deleteDocAudio(id);
       } catch (err) {
         failed.push(id);
         if ((err as { status?: number })?.status === 409) playing = true;
+        if ((err as { status?: number })?.status === 503) away = true;
       }
     }
     try {
@@ -206,7 +219,7 @@ export function OnDiskTab({
         setSelected(new Set(failed));
         if (failed.length > 0)
           setBulkError(
-            `${failed.length === 1 ? "1 book" : `${failed.length} books`} kept ${failed.length === 1 ? "its" : "their"} audio${playing ? ": stop playback first" : ""}.`,
+            `${failed.length === 1 ? "1 book" : `${failed.length} books`} kept ${failed.length === 1 ? "its" : "their"} audio${playing ? ": stop playback first" : away ? ": the drive isn’t connected" : ""}.`,
           );
       }
     }
@@ -279,6 +292,7 @@ export function OnDiskTab({
     { id: "ready", label: "Ready", tone: "ready" },
     { id: "partial", label: "Partly prepared", tone: "partial" },
     { id: "listening", label: "From listening", tone: "listening" },
+    { id: "away", label: "Not connected", tone: "away" },
   ];
   const totals = groups.map((g) => {
     const list = books.filter((b) => b.group === g.id);
@@ -296,9 +310,15 @@ export function OnDiskTab({
   const barTotal = segments.reduce((n, t) => n + t.bytes, 0);
   const withAudio = new Set(books.map((b) => b.doc.doc_id));
   const notPrepared = documents.filter((d) => !d.deleted_at && !withAudio.has(d.id)).length;
+  const activePlace = severalPlaces && locations.some((l) => l.id === place) ? place : null;
+  const here = (d: StorageDoc) => !activePlace || placeOf(d) === activePlace;
+  const booksHere = books.filter((b) => here(b.doc));
+  const chips = groups
+    .map((g) => ({ ...g, count: booksHere.filter((b) => b.group === g.id).length }))
+    .filter((t) => t.count > 0);
   // A filter whose group emptied (its last book deleted) falls back to All.
-  const active = filter && totals.some((t) => t.id === filter && t.count > 0) ? filter : null;
-  const shown = books
+  const active = filter && chips.some((t) => t.id === filter) ? filter : null;
+  const shown = booksHere
     .filter((b) => !active || b.group === active)
     .sort((a, b) => b.doc.audio_bytes - a.doc.audio_bytes || a.doc.title.localeCompare(b.doc.title));
   const hint =
@@ -309,6 +329,10 @@ export function OnDiskTab({
         : null;
 
   function status(b: DiskBook) {
+    const move = storage.data?.moves.find((m) => m.doc_id === b.doc.doc_id);
+    if (move && move.state !== "failed")
+      return <span className="disk-status">{move.state === "moving" ? "Moving…" : "Waiting to move"}</span>;
+    if (b.doc.away) return <span className="disk-status">Drive not connected</span>;
     const pct = Math.floor(b.fraction * 100);
     if (b.group === "ready")
       return (
@@ -329,6 +353,7 @@ export function OnDiskTab({
     );
   }
 
+  const placeName = locations.find((l) => l.id === activePlace)?.name;
   const shownIds = shown.map((b) => b.doc.doc_id);
   const shownSelected = shownIds.filter((id) => selected.has(id)).length;
   // Selected books that still have audio (a delete or refresh can drop some).
@@ -383,7 +408,11 @@ export function OnDiskTab({
           title={b.doc.title}
           tip={b.doc.title}
           onOpen={() => onSelect(b.doc.doc_id)}
-          meta={error ? undefined : doc?.author}
+          meta={
+            error
+              ? undefined
+              : [doc?.author, severalPlaces && locations.find((l) => l.id === placeOf(b.doc))?.name].filter(Boolean).join(" · ")
+          }
         >
           {error && <ErrorText as="span">{error}</ErrorText>}
           {unused > 0 && (
@@ -404,13 +433,14 @@ export function OnDiskTab({
           {voice}
         </span>
         {status(b)}
-        <span className="disk-size">{formatBytes(b.doc.audio_bytes)}</span>
+        <span className="disk-size">{b.doc.away ? "–" : formatBytes(b.doc.audio_bytes)}</span>
         <span className="disk-action">
           <IconButton
             size="sm"
             className="disk-delete"
             label={`Delete audio for ${b.doc.title}`}
-            title="Delete audio"
+            title={b.doc.away ? "The drive isn’t connected" : "Delete audio"}
+            disabled={b.doc.away}
             onClick={() => {
               setUnusedId(null);
               setConfirmId(b.doc.doc_id);
@@ -472,7 +502,7 @@ export function OnDiskTab({
               )}
               <ul className="disk-legend">
                 {segments
-                  .filter((t) => t.count > 0)
+                  .filter((t) => t.count > 0 && t.id !== "away")
                   .map((t) => (
                     <li key={t.id}>
                       <span className={`disk-swatch ${t.tone}`} aria-hidden="true" />
@@ -484,6 +514,7 @@ export function OnDiskTab({
                 </li>
               </ul>
             </section>
+            <StorageLocations storage={storage} docs={data.docs} selected={activePlace} onSelect={setPlace} />
             {loadError && (
               <ErrorText as="div" className="settings-error">
                 {loadError}
@@ -498,7 +529,7 @@ export function OnDiskTab({
             ) : (
               <>
                 <div className="collection-chips disk-filter" role="group" aria-label="Show">
-                  {[{ id: null, label: "All", count: books.length }, ...totals.filter((t) => t.count > 0)].map((t) => (
+                  {[{ id: null, label: "All", count: booksHere.length }, ...chips].map((t) => (
                     <Chip
                       key={t.id ?? "all"}
                       className="collection-chip"
@@ -511,6 +542,16 @@ export function OnDiskTab({
                   ))}
                 </div>
                 {hint && <p className="disk-hint">{hint}</p>}
+                {placeName && (
+                  <p className="disk-hint">
+                    {shown.length > 0
+                      ? `Only the books on ${placeName}.`
+                      : exported.some((x) => here(x.doc))
+                        ? `Only exported audiobooks on ${placeName}.`
+                        : `No books on ${placeName}.`}{" "}
+                    <TextButton onClick={() => setPlace(null)}>Show all drives</TextButton>
+                  </p>
+                )}
                 <div className="disk-table">
                   <div className="disk-head">
                     <span className="disk-check-cell">
@@ -575,7 +616,12 @@ export function OnDiskTab({
                         >
                           Prepare…
                         </Button>
-                        <Button size="lg" pill onClick={() => setBulk("confirm-delete")}>
+                        {severalPlaces && (
+                          <Button size="lg" pill onClick={() => setBulk("move")}>
+                            Move…
+                          </Button>
+                        )}
+                        <Button size="lg" pill disabled={picked.every((b) => b.doc.away)} onClick={() => setBulk("confirm-delete")}>
                           Delete audio
                         </Button>
                         <Button
@@ -590,6 +636,17 @@ export function OnDiskTab({
                       </Button>
                     </ActionBar>
                   ))}
+                {bulk === "move" && picked.length > 0 && (
+                  <MoveAudioDialog
+                    docs={picked.map((b) => b.doc)}
+                    locations={locations}
+                    onClose={() => setBulk(null)}
+                    onMove={async (to) => {
+                      await storage.move(picked.map((b) => b.doc.doc_id), to);
+                      setSelected(new Set());
+                    }}
+                  />
+                )}
                 {bulk === "prepare" && pickedDocs.length > 0 && (
                   <PrepareDialog
                     docs={pickedDocs}
@@ -603,11 +660,11 @@ export function OnDiskTab({
                 )}
               </>
             )}
-            {exported.length > 0 && (
+            {exported.some((x) => here(x.doc)) && (
               <section className="disk-exports" aria-label="Exported audiobooks">
                 <SectionTitle size="label">Exported audiobooks</SectionTitle>
                 <ul className="disk-exports-list">
-                  {exported.map(({ doc, exp }) => {
+                  {exported.filter((x) => here(x.doc)).map(({ doc, exp }) => {
                     const error = exportError?.id === exp.job_id ? exportError.message : null;
                     return (
                       <li key={exp.job_id} className="disk-export" data-job-id={exp.job_id}>

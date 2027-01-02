@@ -55,7 +55,7 @@ from app.atomic_write import temp_beside, write_atomic
 from app.config import card_later_engines
 from app.db import Database, Transaction
 from app.models import LanguageImpact
-from app.services import audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown, unsettled
+from app.services import audio_locations, audio_store, book_checks, chunk_store, mixed_voices, pronunciation, shutdown, unsettled
 
 _log = logging.getLogger(__name__)
 
@@ -530,6 +530,8 @@ async def fit_voices(app: Any) -> int:
     )
     changed = 0
     for row in await cur.fetchall():
+        if audio_locations.away(row["id"]):
+            continue
         choice = await choose_voice(db, app.state.engines, row["id"], effective(row))
         if choice is None:
             continue

@@ -356,6 +356,17 @@ describe("QueueTab", () => {
     expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("can't write to its data folder");
   });
 
+  it("waits for a drive only when its own books are on it", async () => {
+    const away = (doc_ids: string[]) => ({ kind: "not_writable" as const, message: "hdd isn't connected.", free_bytes: null, away: Object.fromEntries(doc_ids.map((d) => [d, `hdd of ${d} isn't connected.`])) });
+    setGen(gen([item({ doc_id: "q", fraction: 0.4 })], { disk_full: away(["playing"]) }));
+    await mount();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Preparing");
+    setGen(gen([item({ doc_id: "q", fraction: 0.4 })], { disk_full: away(["playing", "q"]) }));
+    await rerender();
+    expect(container.querySelector(".dl-hero-state")!.textContent).toBe("Waiting");
+    expect(container.querySelector(".dl-hero-reason")!.textContent).toContain("hdd of q isn't connected");
+  });
+
   describe("dragging an Up next row", () => {
     const row = (id: string) => container.querySelector<HTMLElement>(`.dl-row[data-doc-id="${id}"]`)!;
     const order = () => [...container.querySelectorAll(".dl-row")].map((r) => r.getAttribute("data-doc-id"));

@@ -23,7 +23,7 @@ from app.routers import settings as settings_page
 from app.routers.backup import BackupJobs
 from app.security import warn_if_no_token
 from app.services import (
-    audio_retention, audio_store, backup, body_start, book_details, disk_space, doc_language, export,
+    audio_locations, audio_moves, audio_retention, audio_store, backup, body_start, book_details, disk_space, doc_language, export,
     extraction_pool, generation, later_packages, library_files, library_scan, library_sync, quick_sentences, startup_repairs,
     text_damage, trash, voice_making,
 )
@@ -121,6 +121,14 @@ async def _compact_sidecars() -> None:
         _log.info("compacted %d word-timing files: %.1f MB -> %.1f MB", done[0], done[1] / 1e6, done[2] / 1e6)
 
 
+async def _after_restore(app: FastAPI) -> None:
+    """Then moving books: what a restore brought goes back to its drive."""
+    try:
+        await asyncio.to_thread(backup.remove_previous, get_data_dir())
+    finally:
+        app.state.audio_moves.begin()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # The flag is process-wide and set at the end of every lifespan; a new
@@ -176,6 +184,7 @@ async def _open_library(app: FastAPI, stop: AsyncExitStack) -> None:
     # Before the engines are asked for their voices, so they list these too.
     await asyncio.to_thread(backup.install_voices, get_data_dir())
     app.state.backup = BackupJobs(restored)
+    await asyncio.to_thread(audio_locations.clean_up)
     app.state.bus = EventBus()
     app.state.now_playing = None
     app.state.background_tasks = set()
@@ -323,6 +332,9 @@ async def _start_scheduler(app: FastAPI, stop: AsyncExitStack) -> None:
 
 async def _go_on_with_work(app: FastAPI, stop: AsyncExitStack) -> None:
     """What the previous run was still doing."""
+    app.state.audio_moves = audio_moves.AudioMoves(app)
+    app.state.audio_moves.there = await asyncio.to_thread(audio_locations.look)
+    export.settled = app.state.audio_moves.settled
     # Docs left mid-extraction by the previous process (see
     # requeue_interrupted_extractions) go back through the normal
     # extraction path before the library sync below adds more.
@@ -380,6 +392,7 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
     except Exception:
         _log.warning("stream audio purge at startup failed", exc_info=True)
     _run(stop, audio_retention.cleanup_loop(app))
+    _run(stop, app.state.audio_moves.run())
     # One-off: padded Ogg/Opus copies are made per request now; delete the
     # ones earlier versions saved (see audio_store.remove_saved_padded_opus_sync).
     # Same for the word-timing sidecars: rewrite old ones in the compact
@@ -388,7 +401,7 @@ async def _start_upkeep(app: FastAPI, stop: AsyncExitStack) -> None:
     for one_off in (
         _remove_saved_padded_opus(),
         _compact_sidecars(),
-        asyncio.to_thread(backup.remove_previous, get_data_dir()),
+        _after_restore(app),
         text_damage.run_backfill(app),
     ):
         task = asyncio.create_task(one_off)

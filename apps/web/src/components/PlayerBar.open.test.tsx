@@ -305,6 +305,24 @@ describe("PlayerBar onOpenReader", () => {
       expect(text).not.toContain("Waiting for audio to be made");
     });
 
+    it("names the missing drive, unless it is another book's", () => {
+      const away = (doc_ids: string[]) =>
+        useReaderStore.setState({
+          generation: {
+            items: [], paused: false, vram_pressure: false, downloads_paused: false,
+            active_doc_id: null, playing_doc_id: "d1", playing_item: null,
+            rate_chunks_per_s: null, remaining_total: 0, eta_s: null,
+            disk_full: { kind: "not_writable", message: "hdd isn't connected.", free_bytes: null, away: Object.fromEntries(doc_ids.map((d) => [d, `hdd of ${d} isn't connected.`])) },
+          } as never,
+        });
+      away(["d1"]);
+      bufferLong({ k1: "ready" }, ["k1"]);
+      const status = () => container.querySelector(".player-bar-status")?.textContent ?? "";
+      expect(status()).toContain("hdd of d1 isn't connected");
+      act(() => away(["other"]));
+      expect(status()).not.toContain("isn't connected");
+    });
+
     it("still says stalled when the next chunk is ready but never made it into the buffer", () => {
       bufferLong({ k1: "ready", k2: "ready" }, ["k1"]);
       expect(container.querySelector(".player-bar-status")?.textContent).toContain("Stalled");

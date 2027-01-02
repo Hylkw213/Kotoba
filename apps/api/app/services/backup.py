@@ -93,7 +93,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 
 from app.db import SCHEMA_VERSION, open_db
-from app.services import bookmarks, library_scan, own_voices
+from app.services import audio_locations, bookmarks, library_scan, own_voices
 
 _log = logging.getLogger(__name__)
 
@@ -462,6 +462,10 @@ def _write_archive(
     may_change: list[_File] = []
     anchors: dict[str, bytes] = {}
     for doc_id, status, _deleted, position in rows:
+        if include_audio and audio_locations.is_away(docs / doc_id):
+            raise BackupError(
+                f"{audio_locations.describe_away(docs / doc_id)} Connect it, or make a backup without audio."
+            )
         audio = list(_audio_files(docs, doc_id, exports)) if include_audio else []
         all_files = core.get(doc_id, [])
         with_text = _with_text(status) or bool(audio)
@@ -593,7 +597,11 @@ def _write_archive(
             try:
                 add_source(zf, f, None)
             except FileNotFoundError:
-                pass  # audio cleaned up meanwhile: restore drops its row
+                if include_audio and audio_locations.is_away(docs / f.doc_id):
+                    raise BackupError(
+                        f"{audio_locations.describe_away(docs / f.doc_id)} Connect it, or make a backup without audio."
+                    ) from None
+                # Audio cleaned up meanwhile: restore drops its row.
         for i, (book_id, path, size) in enumerate(library):
             _check(cancel)
             if book_id in stored_as:
@@ -1152,6 +1160,7 @@ def remove_previous(data_dir: Path) -> None:
     """The restored library has opened: the old one can go. Blocking. Voices
     that `install_voices` couldn't put in place stay."""
     previous = data_dir / PREVIOUS
+    audio_locations.library_was_restored(previous / "docs")
     if not (previous / _VOICES).exists():
         shutil.rmtree(previous, ignore_errors=True)
         return

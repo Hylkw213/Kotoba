@@ -66,3 +66,26 @@
   .disk-voice, .disk-head > span:nth-child(3) { display: none; }
   .disk-head-size { grid-column: 5; }
 }
+
+/* ---- The drives audio is kept on (StorageLocations.tsx) ---- */
+.storage-places { margin-bottom: var(--space-9); }
+.storage-places-list { margin: var(--space-4) 0; padding: 0; list-style: none; }
+.storage-place { display: flex; align-items: flex-start; gap: var(--space-6); padding: var(--space-6); }
+.storage-place-icon { flex: none; margin-top: var(--space-1); }
+.storage-place.selected { background: var(--bg-selected); }
+.storage-place.selected:first-child { border-radius: var(--radius-xl) var(--radius-xl) 0 0; }
+.storage-place-add { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-6); }
+.storage-place-main { flex: 1; min-width: 0; }
+.storage-place-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-6); }
+.storage-place-name { font-size: var(--font-size-lg); color: var(--text); }
+.storage-place-default { display: inline-flex; align-self: center; align-items: center; gap: var(--space-3); font-size: var(--font-size-sm); color: var(--text-muted); }
+.storage-place-space { margin-left: auto; font-size: var(--font-size-md); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.storage-place-bar { margin: var(--space-4) 0; height: 6px; }
+.storage-place-free { flex-basis: 0; }
+.storage-place-path { overflow-wrap: anywhere; }
+.storage-places-move { margin: var(--space-4) 0; }
+.storage-dialog { width: min(440px, 100%); }
+.storage-dialog-body { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-9) var(--space-7); }
+.storage-dialog-choice { display: flex; align-items: flex-start; gap: var(--space-5); }
+.storage-dialog-note { display: block; }
+.storage-dialog-drive { display: flex; }

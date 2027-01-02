@@ -31,7 +31,7 @@ from textpipe.language import is_cjk
 
 from app.config import get_docs_dir
 from app.db import Database
-from app.services import audio_store, chunk_store, early_text, text_checks
+from app.services import audio_locations, audio_store, chunk_store, early_text, text_checks
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineManager
 from app.services.scheduler.completion import doc_settled_with_failures
@@ -98,7 +98,11 @@ class QueueSelector:
         self._status_fn = status_fn
         # Docs the scheduler has stopped (soft-deleted / mid re-extraction):
         # never selectable, even if the DB row says otherwise.
-        self._is_deleted = is_deleted or (lambda _doc_id: False)
+        # Nor while the drive with their audio isn't connected, or is full.
+        self._is_deleted = lambda doc_id: (
+            (is_deleted is not None and is_deleted(doc_id))
+            or audio_locations.away(doc_id) or audio_locations.held(doc_id)
+        )
 
         # doc_id -> (chunks ascending by index, block id -> block kind).
         self.doc_cache: dict[str, tuple[list[dict[str, Any]], dict[str, str]]] = {}
@@ -736,7 +740,7 @@ class QueueSelector:
             (doc_id, engine_id),
         )
         doc = await cur.fetchone()
-        if doc is None or not doc["background_synthesis"]:
+        if doc is None or not doc["background_synthesis"] or self._is_deleted(doc_id):
             return None
         if self.downloads_paused and not self._is_playing(doc_id):
             return None  # releases the claim; resuming re-claims

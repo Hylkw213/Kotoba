@@ -77,7 +77,7 @@ from typing import Any
 
 from app.db import Database, Transaction
 from app.services import (
-    audio_rematch, book_details, bookmarks, chunk_store, covers, doc_files, doc_language, early_text, extraction_pool,
+    audio_locations, audio_rematch, book_details, bookmarks, chunk_store, covers, doc_files, doc_language, early_text, extraction_pool,
     import_preview, koreader_sidecar, later_packages, library_io, mixed_voices, pronunciation, reading_progress, shutdown,
     text_checks, unsettled,
 )
@@ -621,6 +621,9 @@ async def _run_extraction_admitted(
             f"Kotoba's text reader crashed on this file ({source_file_path.name}): "
             "it may be damaged, or too big for this computer's memory"
         )
+    except audio_locations.AudioAway as exc:
+        # Nothing was replaced. A first import has only its first chapters.
+        error, keep_text = str(exc), keep_text or await _was_complete(db, doc_id)
     except Exception as exc:  # noqa: BLE001 - surface any worker failure to the doc
         error = _friendly_error(str(exc) or exc.__class__.__name__)
     finally:

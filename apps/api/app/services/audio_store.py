@@ -79,7 +79,7 @@ from app.db import Database, Reads, Transaction
 from app.services.audio_parts import (
     AUDIO_DELETE_LOCK, Part, load_sidecar as load_sidecar, pack_sidecar, read_part, unpack_sidecar as unpack_sidecar,
 )
-from app.services import chunk_store, disk_space, ogg_opus, shutdown, voice_levels
+from app.services import audio_locations, chunk_store, disk_space, ogg_opus, shutdown, voice_levels
 from app.engine_schemas import SynthesizeMeta, SynthesizeResponse
 
 _log = logging.getLogger(__name__)
@@ -119,7 +119,8 @@ class AudioWriteError(OSError):
     a while (see `JobRunner.record_transient_failure`); a full disk is told
     to the user through `disk_space`."""
 
-    def __init__(self, exc: OSError) -> None:
+    def __init__(self, exc: OSError, folder: Path | None = None) -> None:
+        self.folder = folder  # where it was to go: each drive has its own space
         if exc.errno in (errno.ENOSPC, errno.EDQUOT):
             message = "Not enough disk space to save audio"
         elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
@@ -501,6 +502,7 @@ async def write(
             if current is not None and current.get("text_hash") != text_hash:
                 raise TextChanged(chunk_id)
             try:
+                audio_locations.ensure(doc_dir)
                 d.mkdir(parents=True, exist_ok=True)
                 tmp_opath.write_bytes(opus_bytes)
                 tmp_jpath.write_text(pack_sidecar(sidecar), encoding="utf-8")
@@ -523,7 +525,7 @@ async def write(
                         pass
                 if not doc_dir.exists():
                     raise DocumentDeleted(f"document {doc_id!r} has been deleted") from exc
-                raise AudioWriteError(exc) from exc
+                raise AudioWriteError(exc, d) from exc
         return d / f"{chunk_id}.opus"
 
     # In a thread: `AUDIO_DELETE_LOCK` can be held for a while. A cancel
@@ -772,6 +774,8 @@ async def reset_missing_audio(
     changed its text) back to `pending`, so the scheduler makes it again and
     completion (which reads these rows) waits for it. Returns the chunk ids
     reset. Rows for chunk ids no longer in `chunks` are left alone."""
+    if audio_locations.away(doc_id):
+        return []  # on a drive that isn't connected: not gone
     # The rows first: a part's file is there before its row says so, so one
     # that lands in between isn't taken for missing. The other way round it
     # went back to `pending` with its audio on disk, and its book hung.
@@ -805,8 +809,13 @@ def read_sidecar(doc_id: str, engine_id: str, voice_id: str, speed: float, chunk
 _SIDECARS_COMPACTED_MARKER = ".sidecars-v2"
 
 def remove_tree(path: Path, ignore_errors: bool = False) -> None:
-    """`shutil.rmtree(path)` under `AUDIO_DELETE_LOCK`. Blocking."""
+    """`shutil.rmtree(path)` under `AUDIO_DELETE_LOCK`, with what a book keeps
+    on another drive. Blocking."""
     with AUDIO_DELETE_LOCK:
+        for link in audio_locations.links_in(path):
+            audio_locations.remove_link(link)
+            if link == path:
+                return
         shutil.rmtree(path, ignore_errors)
 
 
@@ -958,6 +967,10 @@ async def ensure_padded(
                 if (now.st_ino, now.st_mtime_ns) == (made_from.st_ino, made_from.st_mtime_ns):
                     tmp_ppath.replace(ppath)
                     break
+    except OSError as exc:
+        if disk_space.is_storage_error(exc):  # of the book's drive
+            raise AudioWriteError(exc, opath.parent) from exc
+        raise
     finally:
         tmp_ppath.unlink(missing_ok=True)
     # The unpadded `.webm` older versions cached is never served now.
@@ -1184,6 +1197,7 @@ async def readiness_map(
         (doc_id, engine_id, voice_id, speed),
     )
     db_status = {r["chunk_id"]: r["status"] for r in rows}
+    is_away = audio_locations.away(doc_id)
 
     def _compute() -> dict[str, ChunkAudioStatus]:
         file_status = _bulk_file_status(chunks, doc_id, engine_id, voice_id, speed)
@@ -1195,7 +1209,7 @@ async def readiness_map(
                 resolved = db_status.get(c["id"], "pending")
                 # Its audio is gone (pruned, deleted) or stale: still to be
                 # made, as `synthesis_summary` says.
-                if resolved in ("ready", "degraded"):
+                if resolved in ("ready", "degraded") and not is_away:
                     resolved = "pending"
                 out[c["id"]] = resolved
         return out
@@ -1250,6 +1264,7 @@ async def synthesis_summary(
 
     db_status: dict[str, str] = {}
     cache_key = cache_state = None
+    is_away = audio_locations.away(doc_id)
     if engine_id and voice_id:
         # Reused while nothing it is built from changed (see
         # `_SUMMARY_CACHE`): the book's chunk list, its audio folder, and
@@ -1263,7 +1278,7 @@ async def synthesis_summary(
         db_counts = tuple(sorted((r["status"], r["n"]) for r in rows))
         files = await asyncio.to_thread(_summary_files_state, doc_id, engine_id, voice_id)
         if files is not None:
-            cache_key, cache_state = (doc_id, engine_id, voice_id), (files, db_counts, from_sentence_id)
+            cache_key, cache_state = (doc_id, engine_id, voice_id), (files, db_counts, from_sentence_id, is_away)
             with _SUMMARY_LOCK:
                 hit = _SUMMARY_CACHE.get(cache_key)
                 if hit is not None and hit[0] == cache_state:
@@ -1298,7 +1313,8 @@ async def synthesis_summary(
                 # A `ready`/`degraded` row without its audio (deleted, or
                 # stale after a re-extraction changed the text) has nothing
                 # to play: it is still to be made.
-                if resolved not in counts or resolved in ("ready", "degraded"):
+                # Unless it is on a drive that isn't connected.
+                if resolved not in counts or (resolved in ("ready", "degraded") and not is_away):
                     resolved = "pending"
             _record(c, resolved)
 

@@ -466,3 +466,13 @@ export function IconSpeaker({ className }: IconProps): React.ReactElement {
     </Svg16>
   );
 }
+
+/** Add one to the list (a drive). */
+export function IconAdd({ className }: IconProps): React.ReactElement {
+  return (
+    <Svg16 className={className}>
+      <circle cx="8" cy="8" r="6.2" />
+      <path d="M8 5.2v5.6M5.2 8h5.6" />
+    </Svg16>
+  );
+}

@@ -322,6 +322,18 @@ already downloaded keeps the audio it has until you download it again.
 **Unused audio**: on the Storage page, **Delete unused** removes audio in voices a
 book doesn't play now. If you go back to such a voice later, it is made again.
 
+**Audio on another drive**: the audio Kotoba makes doesn't need a fast disk, and can
+be kept on a hard drive. On the Storage page, **Add drive** lists the
+drives that are connected, or lets you choose a folder; Kotoba makes its own folder on it. Then choose whether new audio goes there, and whether
+the audio you have moves there too. You can have several, and put books on different
+ones: select them in the list and choose **Move…**. Click a drive to see only its books. Moving goes on in the background
+while you listen, and after a restart. Exported audiobooks move along with their book;
+the books themselves, your reading positions and the voice models stay where they are.
+Is a drive not connected? Its books keep their place and play again once it is back; Kotoba
+doesn't make their audio again meanwhile. New books then use Kotoba's own folder. Removing
+a drive from the list is possible once its books are moved off it. A backup
+with audio needs all drives connected.
+
 **Your own voices**: the Voice panel can make new ones, depending on the voice
 model. With Kokoro and Kitten TTS, **Blend voices** mixes two to four of its voices.
 With VoxCPM2 and Zonos 3, **Clone a voice** copies the voice in a recording (10 to

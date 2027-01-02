@@ -20,7 +20,7 @@ from fastapi import FastAPI, HTTPException
 from app.config import get_docs_dir
 from app.db import Database, Reads
 from app.models import Document, DocumentFormat
-from app.services import book_details, doc_language, early_text
+from app.services import audio_locations, book_details, doc_language, early_text
 from app.services.background import track_background_task
 from app.services.export import read_skip_credits
 from app.services.extraction import QUICK_SENTENCES, run_extraction
@@ -288,7 +288,11 @@ async def _keep_quick_texts(db: Database) -> None:
         )
 
 
-async def requeue_interrupted_extractions(app: FastAPI) -> int:
+# Interrupted ones whose drive wasn't there at start.
+waiting_for_drive: set[str] = set()
+
+
+async def requeue_interrupted_extractions(app: FastAPI, only: set[str] | None = None) -> int:
     """Startup repair: every document still `uploaded`/`extracting` when
     the api last stopped (a restart mid-way through a big library import,
     say) would otherwise sit at "extracting" forever -- the in-flight
@@ -300,15 +304,22 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
     re-queued.
 
     One that `quick_sentences` was reading in again has a complete text: it is
-    `ready` with that, and gets its turn there."""
+    `ready` with that, and gets its turn there.
+
+    A book on a drive that isn't there waits for it (`waiting_for_drive`);
+    `only`: those, when it is back."""
     db: Database = app.state.db
-    await _keep_quick_texts(db)
+    if only is None:
+        waiting_for_drive.clear()
+        await _keep_quick_texts(db)
     cur = await db.execute(
         "SELECT id, title FROM documents WHERE status IN ('uploaded', 'extracting') ORDER BY created_at, id"
     )
     sources: list[tuple[aiosqlite.Row, Path]] = []
     missing: list[str] = []
     for row in await cur.fetchall():
+        if only is not None and row["id"] not in only:
+            continue
         try:
             sources.append((row, source_path(get_docs_dir() / row["id"])))
         except FileNotFoundError:
@@ -331,7 +342,12 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
             "UPDATE documents SET status = 'uploaded', extract_stage = NULL, extract_pct = NULL WHERE id = ?",
             [(row["id"],) for row, _ in sources],
         )
+    started = 0
     for row, stored_source_path in sources:
+        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / row["id"]):
+            waiting_for_drive.add(row["id"])
+            continue
+        started += 1
         track_background_task(
             app,
             _extract(
@@ -346,7 +362,7 @@ async def requeue_interrupted_extractions(app: FastAPI) -> int:
                 scheduler=getattr(app.state, "scheduler", None),
             ),
         )
-    return len(sources)
+    return started
 
 
 class AlreadyExtracting(Exception):
@@ -359,7 +375,12 @@ async def start_reextract(app: FastAPI, doc_id: str, source_file_path: Path, tit
     `AlreadyExtracting`, and an answer made of it is up to date.
 
     `quietly`: nobody asked for it. The book can be opened all the while, with
-    the text it has, and keeps that when it fails."""
+    the text it has, and keeps that when it fails.
+
+    Raises `AudioAway` for a book on a drive that isn't connected."""
+    folder = get_docs_dir() / doc_id
+    if await asyncio.to_thread(audio_locations.is_away, folder):
+        raise audio_locations.AudioAway(audio_locations.describe_away(folder))
     db: Database = app.state.db
     scheduler = app.state.scheduler
     async with db.transaction() as tx:
@@ -373,6 +394,7 @@ async def start_reextract(app: FastAPI, doc_id: str, source_file_path: Path, tit
     # No part may be made while the text is replaced. Not deleted, unlike what
     # this is for otherwise: `reextract_and_resume` takes it back.
     scheduler.stop_document(doc_id)
+    await app.state.audio_moves.settled(doc_id)  # no other move starts from here on
     track_background_task(
         app,
         reextract_and_resume(

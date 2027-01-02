@@ -40,6 +40,8 @@ import type {
   Settings,
   SettingsUpdate,
   StorageAudio,
+  StorageDrive,
+  StorageLocations,
   SynthesisPriorityResponse,
   SynthesisProgress,
   FailedPart,
@@ -785,6 +787,39 @@ export function reorderGeneration(docIds: string[]): Promise<GenerationState> {
 
 export function getStorageAudio(): Promise<StorageAudio> {
   return request<StorageAudio>("/api/storage/audio");
+}
+
+export function getStorageLocations(): Promise<StorageLocations> {
+  return request<StorageLocations>("/api/storage/locations");
+}
+
+/** The mounted drives no audio is kept on yet. */
+export function getStorageDrives(): Promise<StorageDrive[]> {
+  return request<StorageDrive[]>("/api/storage/drives");
+}
+
+/** `path`: a folder, or a whole drive (Kotoba then makes its own folder on it). */
+export function addStorageLocation(path: string): Promise<StorageLocations> {
+  return request<StorageLocations>("/api/storage/locations", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ path }) });
+}
+
+export function setDefaultStorageLocation(id: string): Promise<StorageLocations> {
+  return request<StorageLocations>(`/api/storage/locations/${encodeURIComponent(id)}/default`, { method: "PUT" });
+}
+
+/** `forget`: a drive that won't come back; its books lose their audio. */
+export function removeStorageLocation(id: string, forget = false): Promise<StorageLocations> {
+  return request<StorageLocations>(`/api/storage/locations/${encodeURIComponent(id)}${forget ? "?forget=true" : ""}`, { method: "DELETE" });
+}
+
+/** Moves the books' audio and exports there, in the background. `allFrom`:
+ * with every book on that location, also those in the Trash. */
+export function moveAudio(docIds: string[], to: string, allFrom?: string): Promise<StorageLocations> {
+  return request<StorageLocations>("/api/storage/moves", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ doc_ids: docIds, to, all_from: allFrom }) });
+}
+
+export async function cancelAudioMove(docId: string): Promise<void> {
+  await request<void>(`/api/storage/moves/${encodeURIComponent(docId)}`, { method: "DELETE" });
 }
 
 /** 409 (ApiError.status) while the doc is playing. */

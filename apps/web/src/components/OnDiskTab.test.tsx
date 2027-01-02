@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   deleteDocAudio: vi.fn(async () => {}),
   deleteUnusedAudio: vi.fn(async () => {}),
   deleteExport: vi.fn(async () => {}),
+  getStorageLocations: vi.fn(async () => ({ locations: [], moves: [] }) as unknown),
+  moveAudio: vi.fn(async () => ({ locations: [], moves: [] }) as unknown),
   docCoverUrl: (id: string) => `/c/${id}`,
 }));
 vi.mock("../api/client", () => api);
@@ -242,5 +244,38 @@ describe("OnDiskTab", () => {
     expect(api.deleteDocAudio).toHaveBeenCalledWith("c");
     expect([...container.querySelectorAll(".disk-row")].map((r) => r.getAttribute("data-doc-id"))).toEqual(["b"]);
     expect(container.querySelector(".ui-action-bar")).toBeNull();
+  });
+
+  it("keeps books on a drive that isn't connected apart, and filters all by drive", async () => {
+    const place = (id: string, available = true) => ({
+      id, name: id, path: `/x/${id}`, is_default: false, available, same_drive_as: null, free_bytes: null, total_bytes: null, books: 1,
+    });
+    api.getStorageLocations.mockResolvedValue({ locations: [place("internal"), place("hdd", false), place("usb")], moves: [] });
+    const exp = (job_id: string) => [{ job_id, format: "m4b" as const, bytes: 5_000_000 }];
+    api.getStorageAudio.mockResolvedValue({
+      total_bytes: 11_000_000,
+      docs: [
+        sdoc("a", 10, 10, { location_id: "internal", exports: exp("j1") }),
+        sdoc("b", 0, 0, { location_id: "hdd", away: true, audio_bytes: 0, voices: [] }),
+        sdoc("c", 0, 0, { location_id: "usb", audio_bytes: 0, voices: [], exports: exp("j2") }),
+      ],
+    } satisfies StorageAudio);
+    await act(async () => root.render(<OnDiskTab header={() => null} currentDocId={null} onSelect={() => {}} />));
+    const chips = () => [...container.querySelectorAll(".disk-filter button")].map((b) => b.textContent);
+    const exports = () => [...container.querySelectorAll<HTMLElement>(".disk-export")].map((e) => e.dataset.jobId);
+    const only = (name: string) =>
+      act(async () => [...container.querySelectorAll<HTMLButtonElement>(".storage-place-name button")].find((b) => b.textContent === name)!.click());
+    expect(chips()).toEqual(["All2", "Ready1", "Not connected1"]);
+    expect(container.querySelector(".disk-legend")!.textContent).not.toContain("Not connected");
+    const bin = (id: string) => container.querySelector<HTMLButtonElement>(`[data-doc-id="${id}"] .disk-delete`)!;
+    expect([bin("a").disabled, bin("b").disabled]).toEqual([false, true]);
+    await only("usb");
+    expect(chips()).toEqual(["All0"]);
+    expect(exports()).toEqual(["j2"]);
+    expect(container.textContent).toContain("Only exported audiobooks on usb.");
+    await only("internal");
+    expect(chips()).toEqual(["All1", "Ready1"]);
+    expect(exports()).toEqual(["j1"]);
+    api.getStorageLocations.mockResolvedValue({ locations: [], moves: [] });
   });
 });

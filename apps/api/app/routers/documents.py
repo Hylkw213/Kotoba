@@ -34,7 +34,7 @@ from app.models import (
     PositionUpdate,
     SentencePositions,
 )
-from app.services import audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
+from app.services import audio_locations, audio_store, book_details, chunk_store, doc_language, export, generation, library_sync, mixed_voices, next_books, reading_progress, trash, voice_making
 from app.services.background import track_acquire, track_background_task
 from app.services.documents import (
     DOC_COLS,
@@ -704,6 +704,7 @@ async def update_document_settings(
         at = {"chunk_id": update.from_chunk_id, "sentence_id": row["position_sentence_id"]}
         moves = new_voice != old_voice and all(old_voice) and all(new_voice)
         if moves:
+            audio_locations.check_not_away(doc_id)  # the parts to keep can't be seen
             await mixed_voices.change_voice(request.app, doc_id, old_voice, new_voice, **at)
         try:
             async with db.transaction() as tx:
@@ -795,6 +796,8 @@ async def update_document_details(doc_id: str, update: DocumentDetailsUpdate, re
     new_language = _language_choice(fields.pop("language")) if "language" in fields else row["language_override"]
     if new_language != row["language_override"] and row["status"] == "extracting":
         raise HTTPException(409, "the book is still being read: change its language when that is done")
+    if new_language != row["language_override"]:
+        audio_locations.check_not_away(doc_id)  # some of its audio goes
     await book_details.apply_details(db, doc_id, fields)
     if row["library_book_id"] and "title" in fields:
         library_sync.tidy_soon(request.app)  # its file is named after it

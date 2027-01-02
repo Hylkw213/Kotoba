@@ -13,6 +13,9 @@ export interface KotobaDesktopBridge {
    * (or the main process rejected the choice, e.g. outside the home
    * folder -- see `apps/desktop/main.js`'s handler). */
   pickFolder(defaultPath?: string): Promise<string | null>;
+  /** The same for a place to keep audio, on any drive. Optional like the
+   * others. */
+  pickStorageFolder?(): Promise<string | null>;
   /** Makes a folder for the books of someone who has none, `Kotoba Books` in
    * the home folder (or uses it if it is there), and resolves to its path.
    * Optional like the others. */
