@@ -380,6 +380,14 @@ async def test_in_the_trash_it_isnt_listened_to(client, slowly):
     assert len(slowly) == 2
 
 
+async def test_a_book_from_audio_says_it_grows_until_all_is_heard(client, slowly):
+    doc_id = (await add(client, spoken(READ))).json()["id"]
+    await heard_some(client, doc_id)
+    assert (await client.get(f"/api/docs/{doc_id}")).json()["text_growing"] is True
+    doc, _, _ = await read_by(client, doc_id)
+    assert doc["text_growing"] is False
+
+
 async def test_listening_stops_when_it_is_another_book(client, slowly, monkeypatch):
     monkeypatch.setattr(work, "SURE_AFTER_S", 1)
     doc_id = await book(client)

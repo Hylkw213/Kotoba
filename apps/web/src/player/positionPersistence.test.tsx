@@ -93,7 +93,7 @@ function makeFixture(id: string, prefix: string, savedSentence: string | null): 
     voice_id: "af_heart",
     speed: 1,
     learning: false,
-    text_damaged: false,
+    text_damaged: false, text_growing: false,
     skip_captions: false,
     skip_footnotes: false,
     skip_tables: false,

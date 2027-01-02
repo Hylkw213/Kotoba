@@ -11,6 +11,7 @@
     "engine_id": "engine_id-532",
     "voice_id": "voice_id-392",
     "recording_voice_id": "recording_voice_id-275",
+    "text_growing": true,
     "speed": 908.25,
     "skip_captions": true,
     "skip_footnotes": true,

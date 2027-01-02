@@ -60,6 +60,7 @@ class _Computer extends FakeApi {
   int ready = 4;
   int? refuse;
   bool down = false;
+  bool growing = false;
 
   /// The book's language as the computer gives it.
   String? language = 'en';
@@ -75,6 +76,7 @@ class _Computer extends FakeApi {
     engineId: voice == recording ? 'recording' : 'kokoro',
     voiceId: voice,
     recordingVoiceId: recording,
+    textGrowing: growing,
   );
   List<StreamChunk> get chunks => [
     for (var i = 0; i < parts; i++)
@@ -738,14 +740,18 @@ void main() {
 
   testWidgets('a book that got longer since it was opened says so', (t) async {
     final r = await t.runAsync(_rig) as _Rig;
-    r.pc.parts = 2;
+    r.pc
+      ..parts = 2
+      ..growing = true;
     r.connect();
     await _open(t, r);
     unawaited(r.c.play()); // its timer on the test's clock
     await _until(t, 'sound', () => r.players.last.list.isNotEmpty);
     expect(find.byKey(const Key('more-text')), findsNothing);
     final short = r.c.map!.timeline.durationMs;
-    r.pc.parts = 4;
+    r.pc
+      ..parts = 4
+      ..growing = false; // that was the last of it
     await t.pump(const Duration(seconds: 31)); // the next look at the lengths
     await _until(
       t,

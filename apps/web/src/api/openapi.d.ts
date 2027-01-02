@@ -3434,6 +3434,11 @@ export interface components {
              * @default false
              */
             text_damaged: boolean;
+            /**
+             * Text Growing
+             * @default false
+             */
+            text_growing: boolean;
             /** Text Version */
             text_version?: number | null;
             /** Title */

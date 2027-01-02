@@ -42,7 +42,7 @@ class SpokenPart {
 ///
 /// Once the phone voice has started it goes on: the voice only changes back
 /// when asked to ([usePhone]), never in the middle of a sentence.
-class PhoneVoiceSource implements ChunkSource, SavedChunks {
+class PhoneVoiceSource implements ChunkSource, SavedChunks, GrowingSource {
   PhoneVoiceSource({
     required this.inner,
     required this.voices,
@@ -74,6 +74,12 @@ class PhoneVoiceSource implements ChunkSource, SavedChunks {
 
   /// Told the timings of each part the phone voice has read.
   final void Function(String chunkId, List<ChunkWord> words)? onSpoken;
+
+  @override
+  bool get growing {
+    final s = inner;
+    return s is GrowingSource && (s as GrowingSource).growing;
+  }
 
   bool _phone;
   bool _disposed = false;

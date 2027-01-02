@@ -83,7 +83,9 @@ DOC_COLS = (
     "AND b.deleted_at IS NULL) AS bookmark_count, "
     "(SELECT group_concat(ci.collection_id) FROM collection_items ci WHERE ci.document_id = d.id) "
     "AS collection_ids_csv, "
-    "(SELECT r.voice_id FROM recordings r WHERE r.document_id = d.id AND r.used = 1) AS recording_voice_id"
+    "(SELECT r.voice_id FROM recordings r WHERE r.document_id = d.id AND r.used = 1) AS recording_voice_id, "
+    "EXISTS (SELECT 1 FROM recordings r WHERE r.document_id = d.id AND r.own_text = 1 AND r.fitted = 0 AND r.error IS NULL) "
+    "AS text_growing"
 )
 
 
@@ -138,6 +140,7 @@ def row_to_document(row: aiosqlite.Row, start_at_body: bool = True) -> Document:
         bookmark_count=row["bookmark_count"] if "bookmark_count" in row.keys() else 0,
         collection_ids=_split_ids(row["collection_ids_csv"] if "collection_ids_csv" in row.keys() else None),
         recording_voice_id=row["recording_voice_id"] if "recording_voice_id" in row.keys() else None,
+        text_growing=bool(row["text_growing"]) if "text_growing" in row.keys() else False,
         extract_stage=row["extract_stage"],
         extract_pct=row["extract_pct"],
         **details,

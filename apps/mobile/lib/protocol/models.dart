@@ -92,6 +92,7 @@ class DocSummary {
     this.textVersion,
     this.skips = '',
     this.recordingVoiceId,
+    this.textGrowing = false,
   });
   final String id;
   final String title;
@@ -171,6 +172,10 @@ class DocSummary {
   /// another voice is chosen; null without one (or on an older desktop).
   final String? recordingVoiceId;
 
+  /// The computer is still writing the book down from its audiobook: it gets
+  /// longer.
+  final bool textGrowing;
+
   /// This book as listened to on this phone: marked [startedOnPhone], and
   /// with [progress] (how far, 0-1, from the phone's own position and
   /// timeline) in place of the desktop's when given.
@@ -204,6 +209,7 @@ class DocSummary {
     textVersion: textVersion,
     skips: skips,
     recordingVoiceId: recordingVoiceId,
+    textGrowing: textGrowing,
   );
 
   bool get isReady => status == 'ready';
@@ -245,6 +251,7 @@ class DocSummary {
                   if (k.startsWith('skip_') && j[k] == true) k,
               ]..sort()).join(',')),
     recordingVoiceId: j['recording_voice_id'] as String?,
+    textGrowing: j['text_growing'] == true,
   );
 
   /// The api's field names, so [DocSummary.fromJson] reads it back (the
@@ -279,6 +286,7 @@ class DocSummary {
     'text_version': ?textVersion,
     if (skips.isNotEmpty) 'skips': skips,
     'recording_voice_id': ?recordingVoiceId,
+    if (textGrowing) 'text_growing': true,
   };
 }
 

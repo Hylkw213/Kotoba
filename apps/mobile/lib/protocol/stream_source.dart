@@ -96,6 +96,11 @@ abstract interface class VoicedSource {
   String? get voice;
 }
 
+/// A source whose book can still get longer on the computer.
+abstract interface class GrowingSource {
+  bool get growing;
+}
+
 /// A book without any prepared audio, on the phone or elsewhere: only its
 /// text is there, for the phone's voice.
 class TextOnlySource implements ChunkSource {
@@ -119,7 +124,7 @@ class TextOnlySource implements ChunkSource {
 
 /// [ChunkSource] over the (pooled, bearer-authenticated) [KotobaApi]. The api
 /// is looked up per call so a reconnect (new api object) is picked up.
-class ApiChunkSource implements ChunkSource, VoicedSource {
+class ApiChunkSource implements ChunkSource, VoicedSource, GrowingSource {
   ApiChunkSource({
     required this.api,
     required this.doc,
@@ -139,6 +144,10 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
   /// ebook is written down while its audiobook is listened to.
   final void Function()? onMoreText;
   String? _e, _v;
+
+  @override
+  bool get growing => _growing;
+  bool _growing = false;
 
   @override
   String? get voice => _e == null || _v == null ? null : '$_e/$_v';
@@ -192,6 +201,7 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
     // [doc] came from a saved copy): the computer's current one counts.
     try {
       final fresh = await a.getDoc(doc.id);
+      _growing = fresh.textGrowing;
       if (fresh.engineId != null && fresh.voiceId != null) {
         _e = fresh.engineId;
         _v = fresh.voiceId;
@@ -212,7 +222,10 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
   @override
   Future<List<double?>> durations() => _guard((a) async {
     await _engine(a);
+    // Asked first: what it says is done by then is in the lengths.
+    final more = _growing && (await a.getDoc(doc.id)).textGrowing;
     final d = await a.getDurations(doc.id, _e!, _v!);
+    _growing = more;
     final all = _all;
     if (all != null && d.length > all.length) onMoreText?.call();
     return all == null ? d : StreamBook.skipDurations(all, d);
@@ -258,7 +271,8 @@ class ApiChunkSource implements ChunkSource, VoicedSource {
 /// A whole book on the phone plays from the phone also after its voice was
 /// changed on the computer: the saved voice is replaced only once the new one
 /// is complete here ([ChunkStore.promote]).
-class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
+class LocalFirstChunkSource
+    implements ChunkSource, SavedChunks, VoicedSource, GrowingSource {
   LocalFirstChunkSource({
     required this.store,
     required this.docId,
@@ -425,6 +439,12 @@ class LocalFirstChunkSource implements ChunkSource, SavedChunks, VoicedSource {
     }
     _chunks = m.playable;
     return StreamBook(_chunks, await _localDurations(_chunks));
+  }
+
+  @override
+  bool get growing {
+    final r = remote;
+    return _remoteOpened && r is GrowingSource && (r as GrowingSource).growing;
   }
 
   static String _voiceOf(BookManifest m) => '${m.engineId}/${m.voiceId}';

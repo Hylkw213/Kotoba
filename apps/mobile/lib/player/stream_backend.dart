@@ -242,13 +242,20 @@ class JustAudioStreamBackend
   }
 
   /// With the whole book prepared there is hardly anything to hear: then
-  /// this seldom.
+  /// this seldom, unless more of the book is on its way.
   static const _knownRefresh = Duration(minutes: 10);
   final _sinceRefresh = Stopwatch()..start();
 
+  bool get _growing {
+    final Object s = source;
+    return s is GrowingSource && s.growing;
+  }
+
   Future<void> _refreshDurations() async {
     if (_disposed || !_opened) return;
-    if (_sinceRefresh.elapsed < _knownRefresh && _tl.allKnown) return;
+    if (_sinceRefresh.elapsed < _knownRefresh && _tl.allKnown && !_growing) {
+      return;
+    }
     _sinceRefresh.reset();
     try {
       final d = await source.durations();
