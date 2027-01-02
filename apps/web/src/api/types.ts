@@ -739,6 +739,10 @@ export interface StorageDoc {
   downloaded?: boolean;
   /** Audio the book doesn't play: made in voices it no longer has. */
   unused_bytes?: number;
+  /** The storage location it is at (`StorageLocation.id`). */
+  location_id?: string;
+  /** Its drive isn't connected: its sizes aren't known. */
+  away?: boolean;
   chunks_total?: number;
   /** The parts it does play that have audio, per voice, most first. */
   plays?: { engine_id: string; voice_id: string; parts: number }[];
@@ -750,6 +754,11 @@ export interface StorageAudio {
   total_bytes: number;
   docs: StorageDoc[];
 }
+
+export type StorageLocations = components["schemas"]["StorageLocations"];
+export type StorageLocation = components["schemas"]["StorageLocation"];
+export type StorageDrive = components["schemas"]["StorageDrive"];
+export type StorageMove = components["schemas"]["StorageMove"];
 
 // ---- VRAM governor (`GET /api/gpu`) ----
 // Mirrors `apps/api/app/services/engines.py::EngineManager.vram_status`.

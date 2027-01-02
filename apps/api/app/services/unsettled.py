@@ -13,7 +13,7 @@ from pathlib import Path
 
 from app.atomic_write import write_atomic
 from app.db import Database
-from app.services import audio_store, mixed_voices
+from app.services import audio_locations, audio_store, mixed_voices
 
 _log = logging.getLogger(__name__)
 
@@ -53,8 +53,12 @@ def _remove(doc_dir: Path, settled: tuple[int, int] | None) -> None:
 
 
 async def settle(db: Database, doc_id: str, doc_dir: Path) -> None:
-    """Never raises: `marker` says whether it worked."""
+    """Never raises: `marker` says whether it worked. Not without the book's
+    drive: then it is done when that is back (`audio_moves`)."""
     try:
+        if await asyncio.to_thread(audio_locations.is_away, doc_dir):
+            audio_locations.unsure.add(doc_id)
+            return
         settled = _written(doc_dir)  # before anything is read
         if changed := parts(doc_dir):
             # It was the old text that the engine refused.
@@ -70,6 +74,9 @@ async def settle(db: Database, doc_id: str, doc_dir: Path) -> None:
         )
         await mixed_voices.settle_voices(db, doc_id, [(r["engine_id"], r["voice_id"]) for r in rows])
         await mixed_voices.settle_doc(db, doc_id)
+        if await asyncio.to_thread(audio_locations.is_away, doc_dir):  # it went just now
+            audio_locations.unsure.add(doc_id)
+            return
         await asyncio.to_thread(_remove, doc_dir, settled)
     except Exception:
         _log.warning("checking the audio rows of document %s failed", doc_id, exc_info=True)

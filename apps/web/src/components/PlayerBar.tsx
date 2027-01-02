@@ -626,12 +626,18 @@ export function PlayerBar({
       : null;
 
   const cardLater = models.find((m) => m.id === doc.engine_id && m.unavailable === "card_later");
-  const diskFull = generation?.disk_full ?? null;
+  const full = generation?.disk_full ?? null;
+  const missingDrive = full?.away?.[doc.id];
+  const diskFull = !full?.away || missingDrive ? full : null;
   if (diskFull && !currentChunkFailed && (playbackState === "buffering" || playbackState === "loading")) {
     // Nothing can be saved, so nothing new can play: say why rather than
     // "Waiting for audio to be made" forever (#243). Goes on by itself.
-    notice = diskFull.message;
-    noticeTitle = "Playback goes on by itself once there is room";
+    notice = missingDrive ?? diskFull.message;
+    noticeTitle = missingDrive
+      ? `${missingDrive} Playback goes on by itself once it is connected.`
+      : diskFull.kind === "not_writable"
+        ? diskFull.message
+        : "Playback goes on by itself once there is room";
   } else if (cardLater && !currentChunkFailed && !currentChunkAudioReady && (playbackState === "buffering" || playbackState === "loading")) {
     notice = `${cardLater.display_name} waits for your graphics card`;
     noticeTitle = "The card isn\u2019t ready to use yet. Another voice can read this book now.";

@@ -21,6 +21,7 @@
     "download_url": "download_url-649",
     "delivered_at": "2026-01-02T14:21:00+00:00",
     "file_present": true,
+    "away": true,
     "progress_snapshot": {
       "stage": "encoding"
     }

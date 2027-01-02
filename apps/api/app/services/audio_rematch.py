@@ -36,7 +36,7 @@ from typing import Any
 
 
 from app.db import Transaction
-from app.services import audio_store, chunk_store, mixed_voices
+from app.services import audio_locations, audio_store, chunk_store, mixed_voices
 
 _log = logging.getLogger(__name__)
 
@@ -253,6 +253,9 @@ def install(doc_dir: Path, suffix: str = NEW_SUFFIX) -> Installed:
                 plans.append(_plan(folder, done.new_hashes))
     with audio_store.AUDIO_DELETE_LOCK:
         try:
+            # Its audio couldn't get the new names, and would be thrown away later.
+            if audio_locations.is_away(doc_dir):
+                raise audio_locations.AudioAway(audio_locations.describe_away(doc_dir))
             for name in ("text.json", "chunks.json"):
                 new = doc_dir / f"{name}{suffix}"
                 if new.exists():

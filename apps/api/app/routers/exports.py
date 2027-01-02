@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 from app.config import unknown_engine
 from app.models import ExportStarted, ExportTimeline, Job, VoiceId
 from app.services.documents import fetch_doc_row
-from app.services import audio_retention, chunk_store, export, mixed_voices
+from app.services import audio_locations, audio_retention, chunk_store, export, mixed_voices
 from app.json_body import StrictJSONRoute
 
 logger = logging.getLogger(__name__)
@@ -131,6 +131,8 @@ class ExportListItem(BaseModel):
     #: Whether the export file is still on this computer (only meaningful
     #: for `done` jobs; false once delivered-and-removed or `missing`).
     file_present: bool = False
+    #: With `missing`: the file is on a drive that isn't connected.
+    away: bool = False
     progress_snapshot: dict[str, Any] | None = None
 
 
@@ -290,7 +292,7 @@ def _row_to_list_item(row: Any) -> ExportListItem:
     filename: str | None = None
     download_url: str | None = None
     delivered_at = row["delivered_at"] if "delivered_at" in row.keys() else None
-    file_present = False
+    file_present = away = False
 
     if status == "done" and row["result_path"]:
         path = Path(row["result_path"])
@@ -301,6 +303,7 @@ def _row_to_list_item(row: Any) -> ExportListItem:
             file_present = True
         elif not delivered_at:
             status = "missing"
+            away = audio_locations.away(row["doc_id"])
 
     progress_snapshot: dict[str, Any] | None = None
     raw_snapshot = row["progress_json"] if "progress_json" in row.keys() else None
@@ -330,6 +333,7 @@ def _row_to_list_item(row: Any) -> ExportListItem:
         download_url=download_url,
         delivered_at=delivered_at,
         file_present=file_present,
+        away=away,
         progress_snapshot=progress_snapshot,
     )
 
@@ -428,6 +432,7 @@ async def delete_export(job_id: str, request: Request) -> None:
             # best-effort — the job row is gone already
             logger.warning("could not delete export file %s: %s", path, exc)
 
+    await export.leave_place(db, row["doc_id"])
     await audio_retention.notify_storage_changed(request.app, "export-deleted", row["doc_id"])
 
 
@@ -455,6 +460,7 @@ async def export_delivered(job_id: str, request: Request) -> None:
             export.timeline_path_for(path).unlink(missing_ok=True)
         except OSError as exc:
             logger.warning("could not delete delivered export file %s: %s", path, exc)
+    await export.leave_place(db, row["doc_id"])
     await audio_retention.notify_storage_changed(request.app, "delivered", row["doc_id"])
 
 
@@ -493,6 +499,7 @@ async def download_export(job_id: str, request: Request) -> FileResponse:
     if not path.exists():
         if row["delivered_at"]:
             raise HTTPException(410, "export was delivered to the phone and removed from this computer")
+        audio_locations.check_not_away(row["doc_id"])
         raise HTTPException(404, "export file no longer exists")
 
     doc_cur = await db.execute("SELECT title FROM documents WHERE id = ?", (row["doc_id"],))
@@ -526,5 +533,6 @@ async def export_timeline(job_id: str, request: Request) -> Response:
     except OSError:
         if row["delivered_at"] and not Path(row["result_path"]).exists():
             raise HTTPException(410, "export was delivered to the phone and removed from this computer") from None
+        audio_locations.check_not_away(row["doc_id"])
         raise HTTPException(404, "no timeline for this export") from None
     return Response(content=body, media_type="application/json")

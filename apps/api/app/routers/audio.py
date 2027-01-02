@@ -31,7 +31,7 @@ from app.config import card_later_engines, get_docs_dir, unknown_engine
 from app.db import Database
 from app.models import VoiceId, is_valid_voice_id
 from app.services.documents import fetch_doc_row, skip_kinds, with_skipped, with_skipped_sync
-from app.services import audio_store, chunk_pause, chunk_store, generation, mixed_voices, voice_making
+from app.services import audio_locations, audio_store, chunk_pause, chunk_store, generation, mixed_voices, voice_making
 from app.services.background import track_acquire
 from app.services.engines import EngineManager
 from app.services.scheduler import TRANSIENT_ERROR_PREFIX
@@ -368,6 +368,7 @@ async def use_one_voice(doc_id: str, request: Request) -> MixedVoicesResponse:
         current = (row["engine_id"], row["voice_id"])
         if not all(current):
             raise HTTPException(409, "the book has no voice yet")
+        audio_locations.check_not_away(doc_id)
         await mixed_voices.set_range(request.app, doc_id, current, await mixed_voices.chunks_of(doc_id), None)
     await _made_again(request, doc_id, row)
     return await _mixed_voices(request, doc_id)
@@ -392,6 +393,7 @@ async def set_voice_range(doc_id: str, body: VoiceRangeUpdate, request: Request)
         current = (row["engine_id"], row["voice_id"])
         if not all(current):
             raise HTTPException(409, "the book has no voice yet")
+        audio_locations.check_not_away(doc_id)
         if voice is not None and voice[0] != current[0]:
             raise HTTPException(400, "a book's voices must all be of the same engine")
         chunks = await with_skipped(db, doc_id, row, await mixed_voices.chunks_of(doc_id))

@@ -113,8 +113,9 @@ def disk_full_error(stderr: str) -> OSError | None:
 
 
 def free_bytes() -> int | None:
-    """Free space on the disk holding the data folder, or None if unknown."""
-    path: Path = get_docs_dir()
+    """Free space on the disk that was written to last without success (the
+    data folder's, or another storage location's), or None if unknown."""
+    path: Path = _state.folder or get_docs_dir()
     while not path.exists() and path.parent != path:
         path = path.parent
     try:
@@ -133,7 +134,7 @@ def describe(free: int | None = None, kind: Kind = "full") -> str:
     """The text the user sees, with the free space when it is known."""
     if kind == "not_writable":
         return (
-            f"Kotoba can't write to its data folder ({get_data_dir()}): the disk may be read-only, "
+            f"Kotoba can't write to its data folder ({_state.folder or get_data_dir()}): the disk may be read-only, "
             "or the folder may belong to another user. Check the disk or the folder's owner."
         )
     if free is None:
@@ -145,6 +146,7 @@ class _State:
     since: float | None = None  # monotonic time it was first seen
     last_seen: float = 0.0
     kind: Kind = "full"
+    folder: Path | None = None
 
 
 _state = _State()
@@ -155,6 +157,7 @@ def reset() -> None:
     """Forgets the state and the listeners (each app lifespan starts fresh)."""
     _state.since = None
     _state.last_seen = 0.0
+    _state.folder = None
     _listeners.clear()
 
 
@@ -206,6 +209,8 @@ async def report_not_writable() -> None:
 
 async def report_storage_error(exc: BaseException) -> bool:
     """Reports `exc` if it is a storage error; says whether it was."""
+    if is_storage_error(exc):
+        _state.folder = getattr(exc, "folder", None)
     if is_disk_full(exc):
         await report_full()
         return True
@@ -215,10 +220,20 @@ async def report_storage_error(exc: BaseException) -> bool:
     return False
 
 
-async def report_ok() -> None:
-    """Audio was saved: there is room again, and the folder can be written.
-    Cheap when nothing was wrong."""
+def _same_disk(a: Path, b: Path) -> bool:
+    try:
+        return a.stat().st_dev == b.stat().st_dev
+    except OSError:
+        return True  # can't tell
+
+
+async def report_ok(folder: Path | None = None) -> None:
+    """Audio was saved (in `folder`): there is room again, and the folder can
+    be written. Cheap when nothing was wrong. Another drive than the full one
+    says nothing about that."""
     if _state.since is None:
+        return
+    if folder is not None and _state.folder is not None and not _same_disk(folder, _state.folder):
         return
     was = is_full()
     _state.since = None

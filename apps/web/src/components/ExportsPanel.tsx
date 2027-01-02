@@ -15,7 +15,7 @@ import {
 } from "../ui";
 import { useReaderStore } from "../store/reader";
 import * as api from "../api/client";
-import { docEventsUrl, subscribeToEvents } from "../api/sse";
+import { docEventsUrl, globalEventsUrl, subscribeToEvents } from "../api/sse";
 import { useJobProgress, type JobSnapshot } from "../player/useJobProgress";
 import { CoverThumb } from "./CoverThumb";
 import { phoneBridge, type PhoneDeviceStatus } from "../lib/desktop";
@@ -362,7 +362,16 @@ export function ExportsPanel({
       "export.failed": (_evt: ExportFailedEvent) => void refresh(),
       "export.cancelled": (_evt: ExportCancelledEvent) => void refresh(),
     });
-    return () => sub.close();
+    // A drive that came or went: a file on it can be there again.
+    const drives = subscribeToEvents(globalEventsUrl(), {
+      "storage.changed": (evt: { reason?: string }) => {
+        if (evt.reason === "locations") void refresh();
+      },
+    });
+    return () => {
+      sub.close();
+      drives.close();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [docId]);
 
@@ -610,7 +619,7 @@ function ExportItemRow({
 
       {item.status === "missing" && !isDelivered(item) && (
         <div className="exports-item-error-row">
-          <span className="exports-item-missing-label">File removed</span>
+          <span className="exports-item-missing-label">{item.away ? "On a drive that isn’t connected" : "File removed"}</span>
         </div>
       )}
 

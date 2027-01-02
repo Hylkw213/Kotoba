@@ -1257,6 +1257,18 @@ ipcMain.handle("kotoba:pick-folder", async (event, defaultPath) => {
   return chosen;
 });
 
+// A place to keep audio, which is often another drive: anywhere the user picks.
+// The api checks that it can be used (apps/api/app/services/audio_locations.py).
+ipcMain.handle("kotoba:pick-storage-folder", async (event) => {
+  if (!securityMod.isAppUrl(event.sender.getURL(), APP_URL)) return null;
+  const win = BrowserWindow.fromWebContents(event.sender) || undefined;
+  const result = await dialog.showOpenDialog(win, {
+    title: "Choose a drive or folder for your audio",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  return result.canceled ? null : result.filePaths[0] || null;
+});
+
 // "Open with > Kotoba": imports through the api like an upload, then the web
 // app (window.kotobaDesktop.openedFiles) refreshes its library and shows
 // the book.

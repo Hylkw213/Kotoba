@@ -360,7 +360,9 @@ export function QueueTab({
   const gpuPaused = generation?.paused ?? false;
   // The disk is full (#243), or the data folder can't be written (#244):
   // nothing new can be saved until that changes.
-  const diskFull = generation?.disk_full ?? null;
+  // Or a drive isn't connected: that can be about the book that plays only.
+  const full = generation?.disk_full ?? null;
+  const diskFull = full && (!full.away || items.every((i) => i.doc_id in full.away!)) ? full : null;
 
   useEffect(() => {
     mounted.current = true;
@@ -648,6 +650,7 @@ export function QueueTab({
   /** "Preparing" or why the queue is held, plus the reason line under the bar. */
   function heldState(): { label: string; reason: string | null } {
     if (pausedAll) return { label: "Paused", reason: null };
+    if (diskFull?.away) return { label: "Waiting", reason: (hero && diskFull.away[hero.doc_id]) ?? diskFull.message };
     if (diskFull) return { label: diskFull.kind === "not_writable" ? "Can't save" : "Disk full", reason: diskFull.message };
     if (gpuPaused && !preparing) return { label: "Paused", reason: "Waiting for another app to free up the graphics card." };
     // Only the queue's one voice is prepared with at a time.

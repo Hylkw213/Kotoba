@@ -73,10 +73,10 @@ from app.config import card_later_engines, get_docs_dir
 from app.models import ExportTimeline, TimelineChapter, TimelineSegment
 from app.db import Database
 from app.services import (
-    audio_store, chunk_pause, chunk_store, mixed_voices, part_synthesis, shutdown, text_checks, voice_levels,
+    audio_locations, audio_store, chunk_pause, chunk_store, mixed_voices, part_synthesis, shutdown, text_checks, voice_levels,
 )
 from app.services.engines import EngineManager, EngineTooBigError, EngineVramWaitError, lost_engine
-from app.services.events import EventBus
+from app.services.events import GLOBAL_TOPIC, EventBus
 from app.services.progress import ProgressTracker
 from app.services.scheduler import GUARD_MAX_S_PER_CHAR, GUARD_MIN_S_PER_CHAR
 from app.services.scheduler.job_runner import describe_exc
@@ -179,6 +179,7 @@ async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AG
     cur = await db.execute("SELECT id FROM jobs WHERE kind = 'export' AND status IN ('pending', 'running')")
     working = {f".parts-{r[0]}" for r in await cur.fetchall()}
     now = datetime.datetime.now().timestamp()
+    emptied: set[str] = set()
 
     def sweep() -> int:
         removed = 0
@@ -190,6 +191,7 @@ async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AG
                 continue
             audio_store.remove_tree(d, True)
             removed += not d.exists()
+            emptied.add(d.parent.parent.name)
         for f in get_docs_dir().glob("*/exports/exp-*"):
             main = f.with_name(f.name.removesuffix(".timeline.json"))
             if _same_file_key(main) in keep:
@@ -199,11 +201,15 @@ async def sweep_orphan_exports(db: Database, *, min_age_s: float = ORPHAN_MIN_AG
                     continue
                 f.unlink()
                 removed += 1
+                emptied.add(f.parent.parent.name)
             except OSError:
                 continue  # open (Windows) or already gone: next time
         return removed
 
-    return await asyncio.to_thread(sweep)
+    removed = await asyncio.to_thread(sweep)
+    for doc_id in emptied:
+        await leave_place(db, doc_id)
+    return removed
 
 
 def _same_file_key(p: Path) -> str:
@@ -257,9 +263,11 @@ async def cancel_document_exports(db: Database, doc_id: str) -> None:
 
 
 async def cancel_waiting(db: Database, bus: EventBus, doc_id: str, job_id: str) -> bool:
-    """One that waits for the next start (`card_later_engines`), so that nothing runs."""
-    if not card_later_engines():
+    """One that waits for the next start (`card_later_engines`) or for a drive,
+    so that nothing runs."""
+    if not card_later_engines() and job_id not in waiting_for_drive:
         return False
+    waiting_for_drive.pop(job_id, None)
     message = "cancelled"
     await _update_job(db, job_id, status="cancelled", message=message, finished_at=_now_iso())
     await bus.publish(f"doc:{doc_id}", "export.cancelled", {"job_id": job_id, "message": message})
@@ -655,6 +663,10 @@ def _spawn_export(
     return task
 
 
+# Interrupted ones of a book whose drive wasn't there at start.
+waiting_for_drive: dict[str, str] = {}  # job id -> book
+
+
 async def resume_interrupted_exports(
     *,
     db: Database,
@@ -662,8 +674,10 @@ async def resume_interrupted_exports(
     engines: EngineManager,
     background_tasks: set,
     on_part_made: PartMade | None = None,
+    only: set[str] | None = None,
 ) -> int:
-    """Startup: restarts export jobs a previous process left unfinished --
+    """Startup, and for the jobs in `only` once their drive is back: restarts
+    export jobs a previous process left unfinished --
     `pending` (shutdown-cancelled, see `_run_export`) or `running` (hard
     crash / SIGKILL; nothing in this fresh process can be running yet) --
     under the SAME job id and params, so watchers keep following them.
@@ -673,10 +687,20 @@ async def resume_interrupted_exports(
         "SELECT id, doc_id, params_json FROM jobs WHERE kind = 'export' AND status IN ('pending', 'running')"
     )
     rows = await cur.fetchall()
+    if only is None:
+        waiting_for_drive.clear()
+    for gone in (only or set()) - {r["id"] for r in rows}:
+        waiting_for_drive.pop(gone, None)
     resumed = 0
     for row in rows:
-        if row["id"] in _RUNNING_EXPORTS:
+        if row["id"] in _RUNNING_EXPORTS or (only is not None and row["id"] not in only):
             continue
+        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / row["doc_id"]):
+            waiting_for_drive[row["id"]] = row["doc_id"]
+            await _update_job(db, row["id"], status="pending", message="waiting for its drive")
+            continue
+        if only is not None and waiting_for_drive.pop(row["id"], None) is None:
+            continue  # cancelled just now
         try:
             params = json.loads(row["params_json"] or "{}")
             fmt = params["format"]
@@ -706,6 +730,10 @@ async def resume_interrupted_exports(
         )
         resumed += 1
     return resumed
+
+
+# Waits while the book is moved to another drive (`audio_moves`). Set at start.
+settled: Callable[[str], Awaitable[None]] | None = None
 
 
 # -- the export job itself ---------------------------------------------------
@@ -739,6 +767,9 @@ async def _run_export(
         if chapters_label:
             title = f"{title} - {chapters_label}"
 
+        if settled is not None:
+            await settled(doc_id)
+        await asyncio.to_thread(_make_place, doc_id)
         # Or after an update it would keep the audio of the old text next to new.
         await text_checks.checked(doc_id)
         included, pending, _blocks_by_id, chapter_titles = compute_export_plan(
@@ -1018,17 +1049,67 @@ async def _run_export(
                 logger.warning("could not mark export %s interrupted", job_id, exc_info=True)
             return
         logger.exception("export failed for doc %s", doc_id)
+        doc_dir = get_docs_dir() / doc_id
+        away = await asyncio.to_thread(audio_locations.is_away, doc_dir)  # else it is ffmpeg's text
+        error = audio_locations.describe_away(doc_dir) if away else str(exc)
         snapshot = None
         if tracker is not None:
-            tracker.set_stage("failed", str(exc))
+            tracker.set_stage("failed", error)
             snapshot = tracker.snapshot()
         await _end_job(
-            db, job_id, status="failed", message=str(exc), finished_at=_now_iso(),
+            db, job_id, status="failed", message=error, finished_at=_now_iso(),
             progress_json=json.dumps(snapshot) if snapshot is not None else None,
         )
-        await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": str(exc)})
+        await bus.publish(f"doc:{doc_id}", "export.failed", {"job_id": job_id, "error": error})
     finally:
-        await asyncio.shield(asyncio.to_thread(audio_store.remove_tree, parts_dir, True))
+        await asyncio.shield(_tidy(db, bus, doc_id, parts_dir))
+
+
+async def _tidy(db: Database, bus: EventBus, doc_id: str, parts_dir: Path) -> None:
+    await asyncio.to_thread(audio_store.remove_tree, parts_dir, True)
+    if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id):
+        audio_locations.unsure.add(doc_id)  # `tidy_book`, when it is back
+    if await leave_place(db, doc_id):
+        await bus.publish(GLOBAL_TOPIC, "storage.changed", {"reason": "locations"})
+
+
+async def tidy_book(db: Database, doc_id: str) -> None:
+    """What exports that ended without the book's drive left on it."""
+    rows = await db.execute_fetchall(
+        "SELECT id FROM jobs WHERE doc_id = ? AND kind = 'export' AND status IN ('pending','running')", (doc_id,)
+    )
+    working = {f".parts-{r['id']}" for r in rows} | {f".parts-{job_id}" for job_id in _RUNNING_EXPORTS}
+
+    def remove() -> None:
+        for d in (get_docs_dir() / doc_id / "exports").glob(".parts-*"):
+            if d.name not in working:
+                audio_store.remove_tree(d, True)
+
+    await asyncio.to_thread(remove)
+    await leave_place(db, doc_id)
+
+
+async def leave_place(db: Database, doc_id: str) -> bool:
+    """After an export is gone or failed: a book without any files has no place
+    on another drive any more, which would keep that from being removed."""
+    def leave() -> bool:
+        with audio_store.AUDIO_DELETE_LOCK:
+            return audio_locations.leave_if_empty(get_docs_dir() / doc_id)
+
+    try:
+        if await db.execute_fetchall(
+            "SELECT 1 FROM jobs WHERE doc_id = ? AND kind = 'export' AND status IN ('pending','running')", (doc_id,)
+        ):
+            return False  # it uses the place, also when the app stops now
+        return await asyncio.to_thread(leave)
+    except Exception:  # noqa: BLE001
+        logger.warning("couldn't tidy up the exports of %s", doc_id, exc_info=True)
+        return False
+
+
+def _make_place(doc_id: str) -> None:
+    with audio_store.AUDIO_DELETE_LOCK:
+        audio_locations.ensure(get_docs_dir() / doc_id)
 
 
 async def _spoken_now(doc_id: str, chunk: dict[str, Any]) -> dict[str, Any]:

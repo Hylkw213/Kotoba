@@ -34,7 +34,7 @@
     flex: none;
     min-height: 52px;
     margin: 0;
-    padding: 0 var(--space-7) 0 var(--space-9);
+    padding: var(--space-4) var(--space-7) var(--space-4) var(--space-9);
   }
 
   .modal-header h2 {

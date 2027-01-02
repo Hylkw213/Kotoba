@@ -50,8 +50,8 @@ from fastapi import FastAPI
 
 from app.config import get_docs_dir
 from app.db import Database, Transaction
-from app.models import GenerationItem, GenerationState
-from app.services import audio_retention, audio_store, disk_space, text_checks, unsettled
+from app.models import DiskFull, GenerationItem, GenerationState
+from app.services import audio_locations, audio_retention, audio_store, disk_space, text_checks, unsettled
 from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
@@ -511,7 +511,7 @@ async def queue_state(app: FastAPI) -> GenerationState:
         paused=await scheduler.held(),
         vram_pressure=engines.vram_pressure,
         downloads_paused=downloads_paused,
-        disk_full=disk_space.current(),
+        disk_full=_away(playing_doc_id, [item.doc_id for item in items]) or disk_space.current(),
         active_doc_id=active_doc_id,
         playing_doc_id=playing_doc_id,
         listened_doc_id=listened["id"] if listened is not None else None,
@@ -522,6 +522,17 @@ async def queue_state(app: FastAPI) -> GenerationState:
         remaining_total=remaining_total,
         eta_s=(remaining_total / rate) if rate else None,
     )
+
+
+def _away(playing: str | None, queued: list[str]) -> DiskFull | None:
+    """The book that plays, or every book in the queue, waits for a drive."""
+    waiting = [playing] if playing is not None and audio_locations.away(playing) else []
+    if queued and all(map(audio_locations.away, queued)):
+        waiting += queued
+    if not waiting:
+        return None
+    away = {doc_id: audio_locations.describe_away(get_docs_dir() / doc_id) for doc_id in waiting}
+    return DiskFull(kind="not_writable", message=away[waiting[0]], away=away)
 
 
 async def refresh_and_publish(app: FastAPI) -> GenerationState:

@@ -21,7 +21,7 @@ import httpx
 from textpipe.language import spoken_length
 
 from app.db import Database
-from app.services import audio_store, chunk_store, disk_space, mixed_voices, timings
+from app.services import audio_locations, audio_store, chunk_store, disk_space, mixed_voices, timings
 from app.services import scheduler as tunables  # tunables are read at call time
 from app.services.engines import EngineBadResponseError, EngineTooBigError, EngineUnreachableError
 
@@ -382,7 +382,7 @@ class JobRunner:
             # start, not from wherever an earlier run of failures left it.
             s._engine_backoff_delay.pop(instance_id, None)
             # Audio was saved: if the disk was full, there is room again.
-            await disk_space.report_ok()
+            await disk_space.report_ok(opath.parent)
             # Throughput / activity telemetry for `recent_chunk_rate` and
             # `active_doc_ids`: every chunk of every doc, queued or playing.
             s._chunk_completions.append((time.monotonic(), engine_id))
@@ -625,7 +625,12 @@ class JobRunner:
             # engine's fault, so not its backoff (#243). Attempts untouched:
             # once there is room again the part gets its full
             # `MAX_ATTEMPTS` for real failures.
-            s._note_storage_failure()
+            # Books on another drive go on.
+            if not (
+                isinstance(exc, audio_store.AudioWriteError)
+                and audio_locations.hold(doc_id, tunables.STORAGE_RETRY_S)
+            ):
+                s._note_storage_failure()
             await disk_space.report_storage_error(exc)
             reason = exc.strerror if isinstance(exc, OSError) and exc.strerror else str(exc)
             # Can fail the same way (a read-only database, #244): then the

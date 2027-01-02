@@ -46,7 +46,7 @@ from fastapi import FastAPI
 
 from app.atomic_write import write_atomic
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_store
+from app.services import audio_locations, audio_store, chunk_store
 
 _log = logging.getLogger(__name__)
 
@@ -112,6 +112,7 @@ def _load(path: Path) -> dict[str, Any]:
 
 def _save_state(doc_id: str, state: dict[str, Any]) -> None:
     if (get_docs_dir() / doc_id).is_dir():  # never brings a deleted book's folder back
+        audio_locations.ensure(get_docs_dir() / doc_id)
         _save(_state_path(doc_id), state)
 
 
@@ -339,11 +340,16 @@ async def settle_rows(
     async with _row_lock(doc_id):
         found = await asyncio.to_thread(on_disk)
         gone = [(doc_id, c, *voice, audio_store.BASE_SPEED) for c in chunk_ids if c not in found]
+        # After looking: without its drive a book looks empty.
+        away = bool(gone) and await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id)
+        if away:
+            audio_locations.unsure.add(doc_id)
         where = "WHERE doc_id=? AND chunk_id=? AND engine_id=? AND voice_id=? AND speed=? "
         now = datetime.datetime.now(datetime.timezone.utc).isoformat()
         async with db.transaction() as tx:
             if gone:
-                await tx.executemany(f"DELETE FROM chunk_audio {where} AND status IN ('ready','degraded')", gone)
+                if not away:
+                    await tx.executemany(f"DELETE FROM chunk_audio {where} AND status IN ('ready','degraded')", gone)
                 if unmark:
                     await tx.executemany(f"UPDATE chunk_audio SET status='pending' {where} AND status='synthesizing'", gone)
             if found:
@@ -395,6 +401,9 @@ async def settle_doc(db: Any, doc_id: str) -> None:
             "AND status IN ('ready','degraded')",
             (doc_id, audio_store.BASE_SPEED),
         )
+    if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id):
+        audio_locations.unsure.add(doc_id)
+        return
     differ: dict[Voice, list[str]] = {}
     for chunk_id, engine_id, voice_id in files ^ {(r["chunk_id"], r["engine_id"], r["voice_id"]) for r in rows}:
         differ.setdefault((engine_id, voice_id), []).append(chunk_id)
@@ -421,7 +430,8 @@ def has_mix(doc_id: str) -> bool:
 def books_using(voice: Voice) -> set[str]:
     """The books whose `mix.json` names `voice`: for kept parts, parts still
     to be made, or kept parts the book doesn't have yet. Deleting that voice
-    would leave them with parts nothing can make again (#216)."""
+    would leave them with parts nothing can make again (#216). Raises
+    `AudioAway` when that can't be known: a book's drive isn't connected."""
     wanted = list(voice)
     found = set()
     for path in get_docs_dir().glob("*/audio/mix.json"):
@@ -432,6 +442,13 @@ def books_using(voice: Voice) -> set[str]:
             or any(list(entry[1:3]) == wanted for entry in state["loose"])
         ):
             found.add(path.parent.parent.name)
+    if not found:
+        for doc_dir in get_docs_dir().glob("*"):
+            if audio_locations.is_away(doc_dir):
+                raise audio_locations.AudioAway(
+                    "A book on a drive that isn't connected may use this voice. Connect the drive first: "
+                    f"{audio_locations.folder_of(audio_locations.links_in(doc_dir)[0])}"
+                )
     return found
 
 

@@ -27,7 +27,7 @@ from typing import Any
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
-from app.services import audio_store, chunk_store, mixed_voices
+from app.services import audio_locations, audio_store, chunk_store, mixed_voices
 from app.services.events import GLOBAL_TOPIC
 
 _log = logging.getLogger(__name__)
@@ -50,6 +50,8 @@ async def _busy_reason(
     `allow_queued` is for the user explicitly removing a download (the
     caller dequeues first)."""
     scheduler = app.state.scheduler
+    if audio_locations.away(doc_id):
+        return "its drive isn't connected"
     if not allow_playing and scheduler.is_playing(doc_id):
         return "playing"
     db = app.state.db
@@ -75,11 +77,25 @@ async def delete_doc_audio(app: FastAPI, doc_id: str) -> None:
     async with app.state.db.transaction() as tx:
         await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ?", (doc_id,))
         await tx.execute("UPDATE documents SET prepared_at = NULL WHERE id = ?", (doc_id,))
-    await asyncio.to_thread(audio_store.remove_tree, audio_dir, True)
+    await asyncio.to_thread(_remove_audio, audio_dir, audio_dir.parent)
     _forget_dirs(audio_dir)
     app.state.scheduler.invalidate_doc(doc_id)
     with audio_store._SIDECAR_FIELD_LOCK:
         audio_store._SIDECAR_FIELD_CACHE.clear()
+
+
+async def forget_audio_and_exports(app: FastAPI, doc_id: str) -> None:
+    """For a book on a drive that won't come back."""
+    await delete_doc_audio(app, doc_id)
+    await asyncio.to_thread(audio_store.remove_tree, get_docs_dir() / doc_id / "exports", True)
+    async with app.state.db.transaction() as tx:
+        await tx.execute("DELETE FROM jobs WHERE doc_id = ? AND kind = 'export' AND status = 'done'", (doc_id,))
+
+
+def _remove_audio(folder: Path, doc_dir: Path) -> None:
+    audio_store.remove_tree(folder, True)
+    with audio_store.AUDIO_DELETE_LOCK:
+        audio_locations.leave_if_empty(doc_dir)
 
 
 def _other_voice_dirs(audio_dir: Path, engine_id: str, voice_id: str) -> list[tuple[str, str]]:
@@ -181,7 +197,7 @@ async def delete_unused_audio(app: FastAPI, doc_id: str) -> str | None:
         if await _delete_other_voices(app, doc_id, row["engine_id"], row["voice_id"]) is None:
             return "making parts in another voice"
         own = audio_store.chunk_audio_dir(doc_id, row["engine_id"], row["voice_id"], audio_store.OWN_SPEED)
-        await asyncio.to_thread(audio_store.remove_tree, own, True)
+        await asyncio.to_thread(_remove_audio, own, get_docs_dir() / doc_id)
         _forget_dirs(own)
     await notify_storage_changed(app, "unused", doc_id)
     return None
@@ -435,6 +451,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
         exports_by_doc.setdefault(r["doc_id"], []).append(r)
 
     docs_dir = get_docs_dir()
+    at: dict[str, str] = {}
     # One thread hop for every doc's scan (cheap once `_DIR_CACHE` is warm).
     def read_all() -> dict[str, tuple[dict[tuple[str, str], dict[str, int]], dict[str, Any]]]:
         out = {}
@@ -446,6 +463,7 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
             except OSError:  # a folder deleted while it was read
                 usage = {"bytes": sum(v["bytes"] for v in scan.values()), "unused": 0, "plays": {}}
             out[d["id"]] = scan, usage
+            at[d["id"]] = audio_locations.location_of(docs_dir / d["id"])
         return out
 
     scans = await asyncio.to_thread(read_all)
@@ -469,7 +487,8 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
                 exps.append({"job_id": j["id"], "format": fmt or path.suffix.lstrip("."), "bytes": size})
         audio_bytes = usage["bytes"]
         exports_bytes = sum(e["bytes"] for e in exps)
-        if audio_bytes + exports_bytes == 0:
+        is_away = audio_locations.away(doc_id)
+        if audio_bytes + exports_bytes == 0 and not is_away:
             continue
         chunks_total = 0
         if scan:
@@ -481,6 +500,9 @@ async def storage_audio(app: FastAPI) -> dict[str, Any]:
             {
                 "doc_id": doc_id,
                 "title": d["title"],
+                "location_id": at[doc_id],
+                # Its drive isn't connected: nothing is known about its files.
+                "away": is_away,
                 "total_bytes": audio_bytes + exports_bytes,
                 "audio_bytes": audio_bytes,
                 "exports_bytes": exports_bytes,

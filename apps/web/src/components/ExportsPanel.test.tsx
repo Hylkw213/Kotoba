@@ -9,6 +9,7 @@ import type { JobSnapshot } from "../player/useJobProgress";
 vi.mock("../api/client", () => ({ listExports: vi.fn(), cancelExport: vi.fn(), docCoverUrl: (id: string) => `/cover/${id}` }));
 vi.mock("../api/sse", () => ({
   docEventsUrl: () => "",
+  globalEventsUrl: () => "",
   subscribeToEvents: () => ({ close: () => undefined }),
 }));
 

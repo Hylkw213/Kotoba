@@ -17,7 +17,7 @@ import logging
 from fastapi import FastAPI
 
 from app.config import get_docs_dir
-from app.services import doc_language, later_packages
+from app.services import audio_locations, doc_language, later_packages
 from app.services.documents import AlreadyExtracting, start_reextract
 from app.services.extraction import QUICK_SENTENCES
 from app.services.source_files import source_path
@@ -77,7 +77,11 @@ async def run(app: FastAPI) -> None:
             "SELECT doc_id FROM jobs WHERE kind != 'extract' AND status IN ('pending', 'running')"
         )
         exporting = {j["doc_id"] for j in jobs}
-        todo = [r for r in left if r["id"] not in exporting and not _open(app, r["id"]) and not _in_use(r["last_active_at"])]
+        todo = [
+            r for r in left
+            if r["id"] not in exporting and not _open(app, r["id"]) and not _in_use(r["last_active_at"])
+            and not audio_locations.away(r["id"])
+        ]
         if todo and not busy:
             row = todo[0]
             tried.add(row["id"])

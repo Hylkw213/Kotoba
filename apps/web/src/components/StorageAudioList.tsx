@@ -84,6 +84,7 @@ export function StorageAudioList() {
   if (!data) return <p className="settings-loading">{loadError ?? "Loading…"}</p>;
 
   const docs = data.docs.filter((d) => d.audio_bytes > 0);
+  const away = data.docs.filter((d) => d.away).length;
   // The total counts exported files too, which this list doesn't show.
   const exportsBytes = data.docs.reduce((n, d) => n + d.exports_bytes, 0);
 
@@ -99,7 +100,11 @@ export function StorageAudioList() {
         </ErrorText>
       )}
       {docs.length === 0 ? (
-        <EmptyState>No audio is stored on this computer.</EmptyState>
+        <EmptyState>
+          {away > 0
+            ? `The audio of ${away === 1 ? "1 book" : `${away} books`} is on a drive that isn’t connected.`
+            : "No audio is stored on this computer."}
+        </EmptyState>
       ) : (
         <ul className="storage-audio-list">
           {docs.map((d) => {

@@ -34,7 +34,7 @@ from app.routers import lifecycle
 from app.routers import setup as setup_router
 from app.routers import models as models_router
 from app.security import LocalGuardMiddleware
-from app.services import disk_space, later_packages
+from app.services import audio_locations, disk_space, later_packages
 from app.startup import lifespan
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", str(Path(__file__).parent.parent / "static")))
@@ -145,10 +145,12 @@ async def storage_error(_request: Request, exc: Exception) -> JSONResponse:
     500 "Internal Server Error": an upload, the player's padded audio, a
     setting, anything that saves. Every other error goes on to be the 500
     it always was."""
+    if isinstance(exc, audio_locations.AudioAway):
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
     kind = _storage_problem(exc)
     if kind is None:
         raise exc
-    await (disk_space.report_full() if kind == "full" else disk_space.report_not_writable())
+    await disk_space.report_storage_error(exc)
     return JSONResponse(status_code=507, content={"detail": disk_space.describe(kind=kind)})
 
 
