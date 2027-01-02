@@ -57,6 +57,17 @@ describe("chunkRunsToFractions", () => {
   });
 });
 
+describe("parts that aren't read", () => {
+  it("take no room, and the far end is the last part that is read", () => {
+    const durations = [0, 10, 10, 0, 0];
+    expect(chunkRunsToFractions([[1, 1]], 5, durations)).toEqual([[0, 0.5]]);
+    expect(chunkIndexAtFraction(0, 5, durations)).toBe(1);
+    expect(chunkIndexAtFraction(0.6, 5, durations)).toBe(2);
+    expect(chunkIndexAtFraction(1, 5, durations)).toBe(2);
+    expect(chunkIndexAtFraction(1, 2, [0, 0])).toBe(0);
+  });
+});
+
 describe("aheadSeconds", () => {
   const d = [2, 3, 4, null, 5];
   it("sums the contiguous known run from the playhead minus the offset", () => {

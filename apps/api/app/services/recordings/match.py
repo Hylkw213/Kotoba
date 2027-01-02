@@ -49,6 +49,8 @@ READ_SHARE = 0.5
 GARBLED_SHARE = 0.6
 # A word's time can be this far off at the start of a file.
 BREAK_SLACK_MS = 300
+# A part of at most this many words can be a chapter's title.
+TITLE_WORDS = 8
 # More cells than this are not compared word by word.
 MAX_CELLS = 4_000_000
 
@@ -455,6 +457,16 @@ def _border(
         for at in breaks:
             if heard[sa[1]].e - BREAK_SLACK_MS <= at * FRAME_MS <= heard[sb[0]].s + BREAK_SLACK_MS:
                 return at
+        # A title that says "Chapter 2", of which "chapter" was found in the
+        # "End of chapter one" before the break.
+        said = [j for j in theirs if j >= 0]
+        if len(theirs) <= TITLE_WORDS:
+            for at in breaks:
+                if any(
+                    heard[j].e - BREAK_SLACK_MS <= at * FRAME_MS <= heard[k].s + BREAK_SLACK_MS
+                    for j, k in zip(said, said[1:], strict=False)
+                ):
+                    return at
         return _cut(heard, loud, sa[1], sb[0], tail, head)
     # One of them has no word that was heard: by the reader's pace, between
     # the nearest parts that have.

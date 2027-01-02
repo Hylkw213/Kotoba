@@ -349,14 +349,18 @@ class Recordings:
     async def again(self, doc_id: str) -> None:
         """After it failed: goes on where it was. In another language than the
         book has now, it is listened to again."""
+        from app.services.recordings import hear
+
         row = await self.row(doc_id)
-        if row is not None and row["error"] and row["heard"] and not row["own_text"]:
+        if row is not None and row["error"] and not row["own_text"]:
             cur = await self.db.execute(
                 "SELECT COALESCE(language_override, language) AS language FROM documents WHERE id = ?", (doc_id,)
             )
             doc = await cur.fetchone()
             language = _whisper_language(doc["language"]) if doc is not None else None
-            if language not in (None, row["language"]):
+            # Not what the row says: it can have failed before all was heard.
+            heard = await asyncio.to_thread(hear.load_heard, get_docs_dir() / doc_id / FOLDER)
+            if language is not None and any(line["language"] != language for line in heard):
                 async with self._changing, self._hold(doc_id):
                     await self._set(row, heard=0, match_json=None)
                     await asyncio.to_thread(_forget_heard, get_docs_dir() / doc_id / FOLDER)
@@ -609,13 +613,15 @@ class Recordings:
 
         done = await worker.run(
             work.fit, str(doc_dir), str(folder), [str(folder / ORIGINALS / f["stored"]) for f in files],
-            row["voice_id"], [tuple(c) for c in _chapters(files)], complete, on_event=on_event,
+            row["voice_id"], [tuple(c) for c in _chapters(files)], complete, bool(row["used"]),
+            on_event=on_event,
         )
         # Little of it is the book, and little of the book is in it: a story out
         # of a collection is a good match too.
         match = done["match"]
         too_little = (
-            complete and not row["own_text"] and match["share_of_speech"] < SAME_BOOK and match["share_of_book"] < SURELY_SAME
+            complete and not row["own_text"] and not row["used"]
+            and match["share_of_speech"] < SAME_BOOK and work.book_heard(match) < work.MUCH_OF_THE_BOOK
         )
         if done["other_book"] or too_little:
             await self._other_book(row, done["match"])

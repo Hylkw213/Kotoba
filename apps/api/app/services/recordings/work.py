@@ -23,6 +23,8 @@ SILENCE = b"\xf8\xff\xfe"
 # A recording this long of which next to nothing is in the book is another book.
 SURE_AFTER_S = 1800
 NOTHING_OF_IT = 0.1
+# ... unless this much of the book was heard: a story with a whole collection.
+MUCH_OF_THE_BOOK = 0.5
 
 
 def _track_path(folder: Path, i: int) -> Path:
@@ -151,13 +153,20 @@ def load_placed(folder: Path) -> dict[str, Any]:
         return {"parts": {}, "unread": {}}
 
 
+def book_heard(match: dict[str, Any]) -> float:
+    """The share of the book's words that were heard, without the parts that are
+    only taken to be read because they lie between two that are."""
+    return match["share_of_book"] * match["words_heard"]
+
+
 def fit(
     doc_dir: str, folder: str, files: list[str], voice_id: str, chapters: list[tuple[int, float, str]], complete: bool,
-    report: Callable[..., None],
+    sure: bool, report: Callable[..., None],
 ) -> dict[str, Any]:
     """Works out which part of the book each stretch of the recording is, and
     writes the parts that are new or changed to `cut.tmp/`. The api puts them in
-    place (`jobs`). `complete=False`: the rest is still being listened to."""
+    place (`jobs`). `complete=False`: the rest is still being listened to. `sure`:
+    it was found to be this book before."""
     began = time.monotonic()
     book, out = Path(doc_dir), Path(folder)
     chunks = sorted(json.loads((book / "chunks.json").read_text(encoding="utf-8")), key=lambda c: c["index"])
@@ -178,7 +187,10 @@ def fit(
         "unread": len(found.unread), "parts": len(found.parts), "extra": found.extra[:50],
     }
     heard_s = heard[-1]["to"] if heard else 0.0
-    other_book = not complete and heard_s >= SURE_AFTER_S and found.speech_used < NOTHING_OF_IT * len(words)
+    other_book = (
+        not complete and not sure and heard_s >= SURE_AFTER_S and found.speech_used < NOTHING_OF_IT * len(words)
+        and book_heard(summary) < MUCH_OF_THE_BOOK
+    )
 
     by_id = {c["id"]: c for c in chunks}
     placed = load_placed(out)

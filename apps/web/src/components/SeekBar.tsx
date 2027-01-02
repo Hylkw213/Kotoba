@@ -24,7 +24,8 @@ export function chunkIndexAtFraction(
     acc += weights[i];
     if (acc > target) return i;
   }
-  return chunkCount - 1;
+  // The far end: the last part with a length.
+  return weights.reduce((last, w, i) => (w > 0 ? i : last), 0);
 }
 
 /** The book-wide seek bar with its elapsed/total labels, extracted from the
