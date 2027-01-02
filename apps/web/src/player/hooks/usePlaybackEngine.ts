@@ -30,6 +30,8 @@ import {
   isActivePlaybackState,
   nextPlayableChunkId,
   type PlayerRuntime,
+  NOTHING_READ,
+  nothingReadFrom,
 } from "../playerRuntime";
 import { chunkForSentence, hasPlayableAfter, sentenceRangesForChunk } from "../textIndex";
 import { play } from "../playerActions";
@@ -257,6 +259,7 @@ export function usePlaybackEngine(rt: PlayerRuntime): void {
         rt.gap = null;
       }
       useAudioStore.getState().setPlaybackState(s);
+      if (s === "ended" && nothingReadFrom(useAudioStore.getState().currentChunkId)) useReaderStore.getState().setNotice(NOTHING_READ);
       watchdog.onState(s);
       // Tell other tabs to pause the instant playback actually starts (not
       // "loading"/"buffering"/"seeking") -- see `lib/tabLock.ts`.

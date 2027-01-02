@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as api from "../api/client";
 import { AddAudiobookDialog } from "./AddAudiobookDialog";
 import { AddBooksButton, AddBooksDialog, AddBooksStatus } from "./AddBooks";
@@ -195,7 +195,6 @@ export function LibraryTab({
       {audiobook && (
         <AddAudiobookDialog
           chosen={audiobook}
-          book={audiobook.find((f) => !isAudioFile(f))}
           onAdded={(doc) => {
             show([]);
             setQuery("");
@@ -215,249 +214,256 @@ export function LibraryTab({
   ) : null;
 
 
-  const findingState = (
+  // The dialogs stay in one place: the first book changes which of these is
+  // shown, while one may still be adding its audiobook.
+  return (
     <>
-      {title}
-      {banner}
-      <EmptyState role="status">Looking for your books…</EmptyState>
+      {shown()}
+      {dialog}
     </>
   );
-  // A new user can pick the folder before Kotoba can do something with it.
-  if (settingUpNew && !learning && documents.length === 0 && (opening || !settings || !libraryLoaded)) {
-    return pickedFolder ? findingState : (
+
+  function shown(): ReactNode {
+    const findingState = (
       <>
         {title}
         {banner}
-        <FirstBooks onFolder={pickFolder} />
+        <EmptyState role="status">Looking for your books…</EmptyState>
       </>
     );
-  }
-
-  if (!settings || (documents.length === 0 && !libraryLoaded)) {
-    return (
-      <>
-        {title}
-        {banner}
-        <EmptyState role="status">Loading…</EmptyState>
-      </>
-    );
-  }
-
-  if (learning && added.length === 0) {
-    return (
-      <>
-        {title}
-        {banner}
-        <EmptyState title="No books to learn with yet" action={<Button variant="primary" onClick={learn}>Add book…</Button>}>
-          Read a book in a language you are learning with its translation beside it, and click a word to see what it means.
-        </EmptyState>
-        {dialog}
-      </>
-    );
-  }
-
-  if (added.length === 0 && (findingBooks || (!settings.library_folder_path && pickedFolder))) return findingState;
-
-  if (added.length === 0 && !settings.library_folder_path && getDesktopBridge()) {
-    return (
-      <>
-        {title}
-        {banner}
-        <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
-        <FirstBooks
-          onFolder={(folder) => saveLibraryFolder(folder, { saveSettings, loadLibrary })}
-          addBook={onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
-        />
-        <AddBooksStatus />
-        {dialog}
-      </>
-    );
-  }
-
-  if (added.length === 0 && !unreachable) {
-    return (
-      <>
-        {title}
-        {banner}
-        <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
-      <EmptyState
-        title="No books yet"
-        action={
-          <ButtonRow>
-            {onAdd && <AddBooksButton primary onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
-            {settings.library_folder_path ? (
-              <Button disabled={looking} onClick={() => void lookAgain()}>
-                {looking ? "Looking…" : "Look again"}
-              </Button>
-            ) : onOpenSettings && (
-              <Button className="library-tab-open-settings" onClick={onOpenSettings}>
-                Choose a library folder
-              </Button>
-            )}
-          </ButtonRow>
-        }
-      >
-        {settings.library_folder_path
-          ? `Put books in ${settings.library_folder_path}, or add one here: PDF, EPUB, MOBI, Word, text or Markdown.`
-          : "Add a book here or drop it on this page. With a library folder, every book in it shows up by itself."}
-      </EmptyState>
-      {lookError && <ErrorText>{lookError}</ErrorText>}
-      <AddBooksStatus />
-      {dialog}
-      </>
-    );
-  }
-
-  const shelfContext: ShelfContext = {
-    queuedIds: new Set((generation?.items ?? []).map((i) => i.doc_id)),
-    progress: synthesisProgress,
-  };
-
-  const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />;
-  const libraryFolderPath = settings.library_folder_path;
-  const ql = normalizeForSearch(query.trim());
-  const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));
-  /** A search also finds a book that was only opened: it is nowhere below. */
-  const openedFound = ql && shownShelves.length === 0 ? documents.filter((d) => d.ephemeral && matches(d)) : [];
-  const emptyMessage = ql
-    ? `No books${openedFound.length > 0 ? " in your library" : ""} match your search.`
-    : shownShelves.length > 0
-      ? "No books match these filters."
-      : `No books found in ${libraryFolderPath}.`; // only while it doesn't answer: see "No books yet" above
-
-  const narrowed = ql !== "" || shownShelves.length > 0;
-  const count = added.filter(matches).length;
-
-  // "My order" is a collection's: the one that is shown. Without it the
-  // choice waits.
-  const single = collections.find((c) => c.id === shownCollection);
-  const shownSort = sort === "custom" && !single ? "recent" : sort;
-
-  const arrangement = (
-    <SelectMenu
-      className="library-tab-sort"
-      label="Sort library"
-      prefix="Sort: "
-      options={single ? SORT_OPTIONS_COLLECTION : SORT_OPTIONS}
-      value={shownSort}
-      onChange={(next) => {
-        setSort(next);
-        storeSort(next);
-      }}
-    />
-  );
-  const arrange = (docs: Document[]) => sectionsFor(docs, { sort: shownSort, order: single?.document_ids });
-  const reorder =
-    shownSort === "custom" && single
-      ? (ids: string[]) => void useCollectionsStore.getState().reorderBooks(single.id, ids)
-      : undefined;
-  const fold = (sections: string[], on: boolean) => {
-    const next = new Set(folded);
-    for (const s of sections) {
-      if (on) next.add(foldKey(shownSort, s));
-      else next.delete(foldKey(shownSort, s));
-    }
-    setFolded(next);
-    storeFolded(next);
-  };
-  const prefix = foldKey(shownSort, "");
-  const foldedHere = new Set([...folded].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
-
-  return (
-    <div className="library-panel">
-      {fullPage ? (
+    // A new user can pick the folder before Kotoba can do something with it.
+    if (settingUpNew && !learning && documents.length === 0 && (opening || !settings || !libraryLoaded)) {
+      return pickedFolder ? findingState : (
         <>
-        <PageHeader title={pageTitle}>
-            {add}
-            {arrangement}
-            <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
-          </PageHeader>
-        <BannerSlot />
+          {title}
+          {banner}
+          <FirstBooks onFolder={pickFolder} />
         </>
-      ) : (
-        <div className="library-tab-toolbar">
-          <TextInput
-            className="library-tab-search-input"
-            placeholder="Search title…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Search library"
+      );
+    }
+
+    if (!settings || (documents.length === 0 && !libraryLoaded)) {
+      return (
+        <>
+          {title}
+          {banner}
+          <EmptyState role="status">Loading…</EmptyState>
+        </>
+      );
+    }
+
+    if (learning && added.length === 0) {
+      return (
+        <>
+          {title}
+          {banner}
+          <EmptyState title="No books to learn with yet" action={<Button variant="primary" onClick={learn}>Add book…</Button>}>
+            Read a book in a language you are learning with its translation beside it, and click a word to see what it means.
+          </EmptyState>
+        </>
+      );
+    }
+
+    if (added.length === 0 && (findingBooks || (!settings.library_folder_path && pickedFolder))) return findingState;
+
+    if (added.length === 0 && !settings.library_folder_path && getDesktopBridge()) {
+      return (
+        <>
+          {title}
+          {banner}
+          <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
+          <FirstBooks
+            onFolder={(folder) => saveLibraryFolder(folder, { saveSettings, loadLibrary })}
+            addBook={onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
           />
-          {arrangement}
-          {add}
-        </div>
-      )}
-      <AddBooksStatus />
-      {unreachable ? (
-        <ErrorText className="library-tab-sync-error" role="status">
-          {unreachable}. Kotoba syncs it again as soon as it answers.
-        </ErrorText>
-      ) : null}
-      {!learning && <TidyNotice />}
-      <LibraryFilters
-        context={shelfContext}
-        docs={added}
-        value={shownShelves}
-        onChange={show}
+          <AddBooksStatus />
+        </>
+      );
+    }
+
+    if (added.length === 0 && !unreachable) {
+      return (
+        <>
+          {title}
+          {banner}
+          <ContinueRow docs={documents} currentDocId={currentDocId} onSelect={onSelect} />
+        <EmptyState
+          title="No books yet"
+          action={
+            <ButtonRow>
+              {onAdd && <AddBooksButton primary onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />}
+              {settings.library_folder_path ? (
+                <Button disabled={looking} onClick={() => void lookAgain()}>
+                  {looking ? "Looking…" : "Look again"}
+                </Button>
+              ) : onOpenSettings && (
+                <Button className="library-tab-open-settings" onClick={onOpenSettings}>
+                  Choose a library folder
+                </Button>
+              )}
+            </ButtonRow>
+          }
+        >
+          {settings.library_folder_path
+            ? `Put books in ${settings.library_folder_path}, or add one here: PDF, EPUB, MOBI, Word, text or Markdown.`
+            : "Add a book here or drop it on this page. With a library folder, every book in it shows up by itself."}
+        </EmptyState>
+        {lookError && <ErrorText>{lookError}</ErrorText>}
+        <AddBooksStatus />
+        </>
+      );
+    }
+
+    const shelfContext: ShelfContext = {
+      queuedIds: new Set((generation?.items ?? []).map((i) => i.doc_id)),
+      progress: synthesisProgress,
+    };
+
+    const add = learning ? <Button onClick={learn}>Add book…</Button> : onAdd && <AddBooksButton onFiles={setChosen} onAudio={setAudiobook} onLearn={learn} />;
+    const libraryFolderPath = settings.library_folder_path;
+    const ql = normalizeForSearch(query.trim());
+    const matches = (d: Document) => matchesShelves(d, shownShelves, shelfContext) && (!ql || matchesLibraryQuery(d, ql));
+    /** A search also finds a book that was only opened: it is nowhere below. */
+    const openedFound = ql && shownShelves.length === 0 ? documents.filter((d) => d.ephemeral && matches(d)) : [];
+    const emptyMessage = ql
+      ? `No books${openedFound.length > 0 ? " in your library" : ""} match your search.`
+      : shownShelves.length > 0
+        ? "No books match these filters."
+        : `No books found in ${libraryFolderPath}.`; // only while it doesn't answer: see "No books yet" above
+
+    const narrowed = ql !== "" || shownShelves.length > 0;
+    const count = added.filter(matches).length;
+
+    // "My order" is a collection's: the one that is shown. Without it the
+    // choice waits.
+    const single = collections.find((c) => c.id === shownCollection);
+    const shownSort = sort === "custom" && !single ? "recent" : sort;
+
+    const arrangement = (
+      <SelectMenu
+        className="library-tab-sort"
+        label="Sort library"
+        prefix="Sort: "
+        options={single ? SORT_OPTIONS_COLLECTION : SORT_OPTIONS}
+        value={shownSort}
+        onChange={(next) => {
+          setSort(next);
+          storeSort(next);
+        }}
       />
-      <Library
-        currentDocId={currentDocId}
-        onSelect={onSelect}
-        filter={(d) => !d.ephemeral && (!learning || d.learning) && matches(d)}
-        emptyMessage={emptyMessage}
-        emptyAction={
-          narrowed && (
-            <Button
-              onClick={() => {
-                show([]);
-                setQuery("");
-              }}
-            >
-              {learning ? "Show all" : "Show all books"}
-            </Button>
-          )
-        }
-        header={(selection) => (
+    );
+    const arrange = (docs: Document[]) => sectionsFor(docs, { sort: shownSort, order: single?.document_ids });
+    const reorder =
+      shownSort === "custom" && single
+        ? (ids: string[]) => void useCollectionsStore.getState().reorderBooks(single.id, ids)
+        : undefined;
+    const fold = (sections: string[], on: boolean) => {
+      const next = new Set(folded);
+      for (const s of sections) {
+        if (on) next.add(foldKey(shownSort, s));
+        else next.delete(foldKey(shownSort, s));
+      }
+      setFolded(next);
+      storeFolded(next);
+    };
+    const prefix = foldKey(shownSort, "");
+    const foldedHere = new Set([...folded].filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)));
+
+    return (
+      <div className="library-panel">
+        {fullPage ? (
           <>
-            <ContinueRow
-              docs={learning ? added : narrowed ? openedFound : documents}
-              currentDocId={currentDocId}
-              onSelect={onSelect}
-              hidden={narrowed && (learning || openedFound.length === 0)}
-              selection={selection}
-            />
-            <ReadNextRow
-              docs={added}
-              currentDocId={currentDocId}
-              onSelect={onSelect}
-              hidden={narrowed}
-              selection={selection}
-            />
+          <PageHeader title={pageTitle}>
+              {add}
+              {arrangement}
+              <SearchField className="library-tab-search" value={query} onChange={setQuery} label="Search library" />
+            </PageHeader>
+          <BannerSlot />
           </>
+        ) : (
+          <div className="library-tab-toolbar">
+            <TextInput
+              className="library-tab-search-input"
+              placeholder="Search title…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search library"
+            />
+            {arrangement}
+            {add}
+          </div>
         )}
-        heading={!fullPage ? undefined : narrowed ? `${count} ${count === 1 ? "book" : "books"}` : learning ? undefined : "All books"}
-        headingNote={shownSort === "custom" ? "Drag books to change their order." : undefined}
-        intro={
-          learning && !narrowed
-            ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
-            : undefined
-        }
-        arrange={arrange}
-        onReorder={reorder}
-        // A search shows what it finds, also in a folded section.
-        folded={ql ? undefined : foldedHere}
-        onFold={ql ? undefined : fold}
-        note={
-          learning
-            ? (d) => {
-                const r = references[d.id];
-                return { lines: learningNote(d.language, r ?? null), title: r ? referenceStatusText(r) : undefined };
-              }
-            : undefined
-        }
-      />
-      {dialog}
-    </div>
-  );
+        <AddBooksStatus />
+        {unreachable ? (
+          <ErrorText className="library-tab-sync-error" role="status">
+            {unreachable}. Kotoba syncs it again as soon as it answers.
+          </ErrorText>
+        ) : null}
+        {!learning && <TidyNotice />}
+        <LibraryFilters
+          context={shelfContext}
+          docs={added}
+          value={shownShelves}
+          onChange={show}
+        />
+        <Library
+          currentDocId={currentDocId}
+          onSelect={onSelect}
+          filter={(d) => !d.ephemeral && (!learning || d.learning) && matches(d)}
+          emptyMessage={emptyMessage}
+          emptyAction={
+            narrowed && (
+              <Button
+                onClick={() => {
+                  show([]);
+                  setQuery("");
+                }}
+              >
+                {learning ? "Show all" : "Show all books"}
+              </Button>
+            )
+          }
+          header={(selection) => (
+            <>
+              <ContinueRow
+                docs={learning ? added : narrowed ? openedFound : documents}
+                currentDocId={currentDocId}
+                onSelect={onSelect}
+                hidden={narrowed && (learning || openedFound.length === 0)}
+                selection={selection}
+              />
+              <ReadNextRow
+                docs={added}
+                currentDocId={currentDocId}
+                onSelect={onSelect}
+                hidden={narrowed}
+                selection={selection}
+              />
+            </>
+          )}
+          heading={!fullPage ? undefined : narrowed ? `${count} ${count === 1 ? "book" : "books"}` : learning ? undefined : "All books"}
+          headingNote={shownSort === "custom" ? "Drag books to change their order." : undefined}
+          intro={
+            learning && !narrowed
+              ? "Books in a language you are learning, with a translation beside the text. Click a word in a book to see what it means."
+              : undefined
+          }
+          arrange={arrange}
+          onReorder={reorder}
+          // A search shows what it finds, also in a folded section.
+          folded={ql ? undefined : foldedHere}
+          onFold={ql ? undefined : fold}
+          note={
+            learning
+              ? (d) => {
+                  const r = references[d.id];
+                  return { lines: learningNote(d.language, r ?? null), title: r ? referenceStatusText(r) : undefined };
+                }
+              : undefined
+          }
+        />
+      </div>
+    );
+  }
 }
 

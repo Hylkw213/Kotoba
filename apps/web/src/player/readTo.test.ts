@@ -82,6 +82,18 @@ describe("readTo", () => {
     expect(useAudioStore.getState().currentSentenceId).toBe("s3");
   });
 
+  it("keeps the place, and says so, where the narrator of an audiobook reads nothing more", async () => {
+    const { rt } = setup("ended");
+    const unread = { ...chunks[1], skipped: true };
+    useReaderStore.setState((st) => ({ chunks: [chunks[0], unread], textPartial: false, notice: null, currentDoc: { ...st.currentDoc!, engine_id: "recording" } }));
+    useAudioStore.setState({ currentChunkId: "c1", currentSentenceId: "s3" });
+    await play(rt);
+    expect(rt.engine!.play).not.toHaveBeenCalled();
+    expect(rt.engine!.seekToChunk).not.toHaveBeenCalled();
+    expect(useAudioStore.getState().currentSentenceId).toBe("s3");
+    expect(useReaderStore.getState().notice).toContain("The narrator doesn't read");
+  });
+
   it("leaves the voice alone while it reads", () => {
     const { rt, save } = setup("playing");
     readTo(rt, "s3");

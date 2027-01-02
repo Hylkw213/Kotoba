@@ -34,6 +34,7 @@ import { IconNavTrash } from "../ui/icons";
 import { MoveAudioDialog, StorageLocations, useStorageLocations } from "./StorageLocations";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
+import { RECORDING } from "../lib/recording";
 import {
   ActionBar,
   Button,
@@ -109,6 +110,12 @@ export function mixLabel(doc: StorageDoc, engines: Engine[]): string | null {
       return `${name ?? "Deleted voice"} ${pct < 1 ? "<1" : pct}%`;
     })
     .join(", ");
+}
+
+/** What "Delete audio" takes away: an audiobook read by a person stays (it is
+ * removed in the book's voice panel). */
+function deletable(doc: StorageDoc): number {
+  return doc.audio_bytes - doc.voices.reduce((n, v) => n + (v.engine_id === RECORDING ? v.bytes : 0), 0);
 }
 
 export function OnDiskTab({
@@ -358,7 +365,7 @@ export function OnDiskTab({
   const shownSelected = shownIds.filter((id) => selected.has(id)).length;
   // Selected books that still have audio (a delete or refresh can drop some).
   const picked = books.filter((b) => selected.has(b.doc.doc_id));
-  const pickedBytes = picked.reduce((n, b) => n + b.doc.audio_bytes, 0);
+  const pickedBytes = picked.reduce((n, b) => n + deletable(b.doc), 0);
   const pickedDocs = picked.map((b) => byId.get(b.doc.doc_id)).filter((d): d is Document => !!d);
   function toggle(id: string) {
     setBulkError(null);
@@ -435,19 +442,21 @@ export function OnDiskTab({
         {status(b)}
         <span className="disk-size">{b.doc.away ? "–" : formatBytes(b.doc.audio_bytes)}</span>
         <span className="disk-action">
-          <IconButton
-            size="sm"
-            className="disk-delete"
-            label={`Delete audio for ${b.doc.title}`}
-            title={b.doc.away ? "The drive isn’t connected" : "Delete audio"}
-            disabled={b.doc.away}
-            onClick={() => {
-              setUnusedId(null);
-              setConfirmId(b.doc.doc_id);
-            }}
-          >
-            <IconNavTrash />
-          </IconButton>
+          {deletable(b.doc) > 0 && (
+            <IconButton
+              size="sm"
+              className="disk-delete"
+              label={`Delete audio for ${b.doc.title}`}
+              title={b.doc.away ? "The drive isn’t connected" : "Delete audio"}
+              disabled={b.doc.away}
+              onClick={() => {
+                setUnusedId(null);
+                setConfirmId(b.doc.doc_id);
+              }}
+            >
+              <IconNavTrash />
+            </IconButton>
+          )}
         </span>
         {confirming && (
           <span className="disk-confirm">
@@ -462,7 +471,7 @@ export function OnDiskTab({
           >
             {confirmingUnused
               ? `Delete ${formatBytes(unused)} in voices this book doesn't play now?`
-              : `Delete ${formatBytes(b.doc.audio_bytes)} of audio?`}
+              : `Delete ${formatBytes(deletable(b.doc))} of audio?`}
           </InlineConfirm>
           </span>
         )}
@@ -588,7 +597,7 @@ export function OnDiskTab({
                         variant="destructive"
                         size="lg"
                         pill
-                        onClick={() => void deleteSelected(picked.map((b) => b.doc.doc_id))}
+                        onClick={() => void deleteSelected(picked.filter((b) => deletable(b.doc) > 0).map((b) => b.doc.doc_id))}
                       >
                         Delete
                       </Button>
@@ -621,7 +630,12 @@ export function OnDiskTab({
                             Move…
                           </Button>
                         )}
-                        <Button size="lg" pill disabled={picked.every((b) => b.doc.away)} onClick={() => setBulk("confirm-delete")}>
+                        <Button
+                          size="lg"
+                          pill
+                          disabled={pickedBytes === 0 || picked.every((b) => b.doc.away)}
+                          onClick={() => setBulk("confirm-delete")}
+                        >
                           Delete audio
                         </Button>
                         <Button

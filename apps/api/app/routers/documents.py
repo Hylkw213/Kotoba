@@ -343,7 +343,13 @@ async def reextract_document(doc_id: str, request: Request) -> Document:
     try:
         stored_source_path = source_path(doc_dir)
     except FileNotFoundError:
-        raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract") from None
+        # A book made from its audio that failed before it had a text.
+        recordings = request.app.state.recordings
+        recording = await recordings.state(doc_id)
+        if recording is None or not recording["error"]:
+            raise HTTPException(404, f"document {doc_id!r} has no stored source file to re-extract") from None
+        await recordings.again(doc_id)
+        return row_to_document(await fetch_doc_row(db, doc_id), await starts_at_body(db))
 
     try:
         extracting = await start_reextract(request.app, doc_id, stored_source_path, row["title"])

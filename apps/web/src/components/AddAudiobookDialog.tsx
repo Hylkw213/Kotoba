@@ -1,11 +1,12 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import type { Document } from "../api/types";
 import { formatBytes } from "../lib/format";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { AUDIO_EXTENSIONS, inOrder, isAudioFile } from "../lib/recording";
+import { AUDIO_EXTENSIONS, inOrder, isAudioFile, isLockedAudio, lockedProblem } from "../lib/recording";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
 import { useRecordingsStore } from "../store/recordings";
+import { useWindowDrop } from "../ui/hooks/useWindowDrop";
 import { EXTENSIONS, fileProblem, MIME_TYPES } from "../store/uploads";
 import { Button, ButtonRow, Cover, ErrorText, FilePicker, Hint, IconButton, ItemRow, Modal, SegmentedControl } from "../ui";
 import { IconClose } from "../ui/icons";
@@ -21,17 +22,31 @@ export function bookNamedLike(files: File[], books: Document[]): Document | unde
     const title = words(d.title.split(":")[0]);
     return title.join("").length >= 4 && title.every((w) => name.has(w));
   };
-  return books.filter(fits).sort((a, b) => b.title.length - a.title.length)[0];
+  // A text Kotoba wrote down from audio (a .md) is the last one to be "the ebook".
+  const written = (d: Document) => Number(d.filename?.endsWith(".md") ?? false);
+  return books.filter(fits).sort((a, b) => written(a) - written(b) || b.title.length - a.title.length)[0];
+}
+
+const ebooksIn = (files: File[]) => files.filter((f) => !isAudioFile(f) && !fileProblem(f));
+
+/** Also what comes with an audiobook as notes: only the book when there is no other. */
+const isPlainText = (file: File) => /\.(txt|md|markdown)$/i.test(file.name);
+
+/** One sentence on what of `files` isn't used; a picture of the cover and such go without saying. */
+function notUsed(files: File[], hasBook: boolean): string | null {
+  const locked = files.find(isLockedAudio);
+  if (locked) return lockedProblem(locked);
+  const more = ebooksIn(files).slice(hasBook ? 0 : 1).map((f) => f.name);
+  if (more.length === 0) return null;
+  return `${hasBook ? "This audiobook has its book already" : "An audiobook has one ebook"}. Left out: ${more.join(", ")}.`;
 }
 
 /** An audiobook read by a person: its files, and the book they are of. With
  * the ebook it becomes that book's voice; without, Kotoba writes the text
  * from what is said. */
-export function AddAudiobookDialog({ chosen, book, docId, onClose, onAdded }: {
-  /** The audio files; what else was dropped with them is left out. */
+export function AddAudiobookDialog({ chosen, docId, onClose, onAdded }: {
+  /** The audio files, and maybe the ebook; what else was dropped with them is left out. */
   chosen: File[];
-  /** The ebook, when it was dropped along with them. */
-  book?: File;
   /** The book it is for, when it was opened from there. */
   docId?: string;
   onClose: () => void;
@@ -44,36 +59,53 @@ export function AddAudiobookDialog({ chosen, book, docId, onClose, onAdded }: {
     [documents, recordings],
   );
   const [files, setFiles] = useState(() => inOrder(chosen.filter(isAudioFile)));
-  const [ebook, setEbook] = useState<File | string | null>(() => book ?? docId ?? bookNamedLike(chosen, books)?.id ?? null);
+  const [ebook, setEbook] = useState<File | string | null>(() => docId ?? ebooksIn(chosen).find((f) => !isPlainText(f)) ?? bookNamedLike(chosen, books)?.id ?? ebooksIn(chosen)[0] ?? null);
   const [kind, setKind] = useState<"ebook" | "audio">(ebook ? "ebook" : "audio");
   const [choosing, setChoosing] = useState(false);
+  /** What was given and isn't used, and why. */
+  const [leftOut, setLeftOut] = useState(() => notUsed(chosen, docId !== undefined));
+  const upload = useRef(new AbortController());
   const action = useAsyncAction();
   const doc = typeof ebook === "string" ? documents.find((d) => d.id === ebook) : undefined;
   const replaces = kind === "ebook" && doc !== undefined && recordings[doc.id] !== undefined;
   const problem = ebook instanceof File ? fileProblem(ebook) : null;
   const size = files.reduce((n, f) => n + f.size, 0);
 
-  const addMore = (more: File[]) =>
+  const close = () => {
+    upload.current.abort();
+    onClose();
+  };
+  const addMore = (more: File[]) => {
+    const book = ebooksIn(more)[0];
+    if (book && !docId) {
+      setEbook(book);
+      setKind("ebook");
+    }
+    setLeftOut(notUsed(more, docId !== undefined));
     setFiles((had) => inOrder([...had, ...more.filter((f) => isAudioFile(f) && !had.some((h) => h.name === f.name && h.size === f.size))]));
+  };
+  useWindowDrop(addMore);
   const add = () =>
     action.run(async () => {
+      const { signal } = upload.current;
       let to: string | null = null;
       if (kind === "ebook") {
         to = ebook instanceof File ? (await useReaderStore.getState().uploadAndTrack(ebook)).id : ebook;
         if (ebook instanceof File) {
           setEbook(to); // not uploaded again when the audio is refused
           // A book that was here already, with an audiobook: ask before that one goes.
-          if (to && recordings[to]) return;
+          if (to && useRecordingsStore.getState().byDoc[to]) return;
         }
+        if (signal.aborted) return;
       }
-      const added = await useRecordingsStore.getState().add(files, to);
+      const added = await useRecordingsStore.getState().add(files, to, signal);
       onClose();
       onAdded?.(added);
     });
 
   if (choosing) {
     return (
-      <Modal title="Add audiobook" className="add-books-dialog" onClose={onClose} onEscape={() => setChoosing(false)}>
+      <Modal title="Add audiobook" className="add-books-dialog" onClose={close} onEscape={() => setChoosing(false)}>
         <div className="add-books">
           <BookPicker
             title="Which book is this?"
@@ -90,7 +122,7 @@ export function AddAudiobookDialog({ chosen, book, docId, onClose, onAdded }: {
     );
   }
   return (
-    <Modal title="Add audiobook" className="add-books-dialog" initialFocus=".add-books-submit" onClose={onClose}>
+    <Modal title="Add audiobook" className="add-books-dialog" initialFocus=".add-books-submit" onClose={close}>
       <form
         className="add-books"
         onSubmit={(e) => {
@@ -131,6 +163,7 @@ export function AddAudiobookDialog({ chosen, book, docId, onClose, onAdded }: {
           </FilePicker>
           {files.length > 1 && <Hint as="span">{`One audiobook of ${files.length} files, ${formatBytes(size)}`}</Hint>}
         </span>
+        {leftOut && <Hint role="status">{leftOut}</Hint>}
         <div className="add-audiobook-text">
           {!docId && (
             <SegmentedControl
@@ -182,7 +215,7 @@ export function AddAudiobookDialog({ chosen, book, docId, onClose, onAdded }: {
         </div>
         {action.error && <ErrorText>{action.error}</ErrorText>}
         <ButtonRow align="end">
-          <Button onClick={onClose}>Cancel</Button>
+          <Button onClick={close}>Cancel</Button>
           <Button
             className="add-books-submit"
             type="submit"

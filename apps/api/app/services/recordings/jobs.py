@@ -66,6 +66,7 @@ UPLOADS = "recording-uploads"  # in the data folder: where files wait until all 
 # Next to the `recording` folder while another one takes its place. A backup
 # leaves out what has `.tmp` in its name.
 _NEW, _OLD = ".new.tmp", ".old.tmp"
+MOVING = "moving.tmp"  # in the `recording` folder while it goes to another book
 # How often a text that can't be read in is written again before giving up.
 TEXT_TRIES = 3
 TEXT_FAILED = "The text made from this recording couldn't be read in"
@@ -99,18 +100,27 @@ class Recordings:
         self._text_tries: dict[str, int] = {}
 
     async def start(self) -> None:
-        rows = await self.db.execute_fetchall("SELECT * FROM recordings WHERE heard = 1 AND error IS NULL")
+        rows = await self.db.execute_fetchall("SELECT * FROM recordings WHERE error IS NULL")
         # Of an upload the app was closed in.
         await asyncio.to_thread(shutil.rmtree, get_data_dir() / UPLOADS, True)
         voices = {r["document_id"]: r["voice_id"] for r in await self.db.execute_fetchall("SELECT * FROM recordings")}
         await asyncio.to_thread(_settle_folders, voices)
         for row in rows:
             # Restored from a backup without its audio, or stopped halfway.
-            if not row["fitted"] or await asyncio.to_thread(_parts_missing, row["document_id"], row["voice_id"]):
+            if not row["fitted"] or await self._parts_missing(row):
                 self._to_fit[row["document_id"]] = None
         self._tasks = [asyncio.create_task(x) for x in (self._listen_loop(), self._fit_loop(), self._follow_extractions())]
         self._wake.set()
         self._wake_fit.set()
+
+    async def _parts_missing(self, row: aiosqlite.Row) -> bool:
+        known = await self.db.execute_fetchall(
+            "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND engine_id = ? AND voice_id = ? "
+            "AND status IN ('ready', 'degraded')", (row["document_id"], ENGINE_ID, row["voice_id"]),
+        )
+        return await asyncio.to_thread(
+            _parts_missing, row["document_id"], row["voice_id"], {r["chunk_id"] for r in known}
+        )
 
     async def stop(self) -> None:
         for t in self._tasks:
@@ -132,11 +142,16 @@ class Recordings:
             status = "listening" if self._listening and self._listening[0] == doc_id else "waiting"
         else:
             status = "ready" if row["fitted"] else "matching"
+        files = json.loads(row["files_json"])
+        stated_s = sum(f["duration_s"] for f in files)
+        # Much less sound than the files say: one of them breaks off.
+        short = bool(row["heard"]) and row["duration_s"] < 0.9 * stated_s and stated_s - row["duration_s"] > 20
         return {
+            "stated_s": stated_s if short else None,
             "document_id": doc_id, "voice_id": row["voice_id"], "narrator": row["narrator"] or None,
             "status": status, "stage": running.get("stage"), "pct": running.get("pct"), "error": row["error"],
-            "duration_s": row["duration_s"], "files": len(json.loads(row["files_json"])),
-            "own_text": bool(row["own_text"]), "match": json.loads(row["match_json"]) if row["match_json"] else None,
+            "duration_s": row["duration_s"], "files": len(files),
+            "own_text": bool(row["own_text"]), "used": bool(row["used"]), "match": json.loads(row["match_json"]) if row["match_json"] else None,
         }
 
     async def state(self, doc_id: str) -> dict[str, Any] | None:
@@ -192,6 +207,8 @@ class Recordings:
         stored = [{"stored": _stored_name(i, p), **f.as_json()} for i, (p, f) in enumerate(files)]
         async with self._changing, self._hold(doc_id):
             old = await self.row(doc_id)
+            if old is not None and old["own_text"] and not await self._has_text(doc_id):
+                raise NotPossible("This book has no text yet. Add the other audiobook as a book of its own.")
             had = old is not None and await self._to_own_voice(doc_id)
             swapped = False
             try:
@@ -244,10 +261,16 @@ class Recordings:
         await self._to_own_voice(doc_id)
         async with self.db.transaction() as tx:
             await self._forget_tx(tx, doc_id)
+            await _without_text_tx(tx, doc_id)
         await self._forget_audio(doc_id, row["voice_id"])
         await asyncio.to_thread(shutil.rmtree, get_docs_dir() / doc_id / FOLDER, True)
         await self._publish(doc_id, parts_changed=True, voice_changed=True)
         return True
+
+    async def _has_text(self, doc_id: str) -> bool:
+        cur = await self.db.execute("SELECT total_words FROM documents WHERE id = ?", (doc_id,))
+        doc = await cur.fetchone()
+        return doc is not None and doc["total_words"] is not None
 
     async def _forget_tx(self, tx: Transaction, doc_id: str) -> None:
         await tx.execute("DELETE FROM recordings WHERE document_id = ?", (doc_id,))
@@ -279,6 +302,9 @@ class Recordings:
                 old_folder, new_folder = (get_docs_dir() / d / FOLDER for d in (doc_id, new))
                 voice_id = f"rec-{uuid.uuid4().hex[:8]}"
                 moved = False
+                # Until both agree, for `_settle_folders`: whose the folder is.
+                note = {"from": [doc_id, row["voice_id"]], "to": [new, voice_id]}
+                await asyncio.to_thread(write_atomic, old_folder / MOVING, json.dumps(note))
                 try:
                     async with self.db.transaction() as tx:
                         if own:
@@ -294,12 +320,15 @@ class Recordings:
                             (new, voice_id, int(own), int(own), doc_id),
                         )
                         await tx.execute("DELETE FROM chunk_audio WHERE doc_id = ? AND engine_id = ?", (doc_id, ENGINE_ID))
+                        await _without_text_tx(tx, doc_id)
                         await mixed_voices.to_the_end(_move_folder, old_folder, new_folder)
                         moved = True
                 except BaseException:
                     if moved:
                         await mixed_voices.to_the_end(_move_folder, new_folder, old_folder)
+                    await asyncio.to_thread((old_folder / MOVING).unlink, missing_ok=True)
                     raise
+                await asyncio.to_thread((new_folder / MOVING).unlink, missing_ok=True)
                 await self._forget_audio(doc_id, row["voice_id"])
         await self._publish(doc_id, parts_changed=True, voice_changed=True)
         await self._publish(new)
@@ -358,6 +387,10 @@ class Recordings:
             self._wake.clear()
             while (row := await self._next()) is not None:
                 doc_id = row["document_id"]
+                # It can have got another recording while the next was looked for.
+                now = await self.row(doc_id)
+                if now is None or now["voice_id"] != row["voice_id"] or doc_id in self._held:
+                    continue
                 task = asyncio.create_task(self._listen(row))
                 self._listening = (doc_id, task)
                 await self._run(task, row, "listening to")
@@ -540,7 +573,7 @@ class Recordings:
         files = json.loads(row["files_json"])
         # The text of an own book stops before what was heard last.
         complete = bool(row["heard"])
-        if not complete and not self._heard_s.get(doc_id):
+        if not complete and not await self._heard_so_far(doc_id):
             return
         if complete:
             await self._set(row, fitted=0)
@@ -557,11 +590,9 @@ class Recordings:
         if done["other_book"] or too_little:
             await self._other_book(row, done["match"])
             return
-        landed = await mixed_voices.to_the_end(_land, doc_id, row["voice_id"], done)
+        landed = await mixed_voices.finish(self._land(row, done, complete))
         if landed is None:
             return  # the text was replaced just now: `extract.done` comes next
-        voice = (ENGINE_ID, row["voice_id"])
-        await mixed_voices.settle_rows(self.db, doc_id, landed, voice)
         for part in landed:
             self.app.state.scheduler.forget_chunk(doc_id, part)
         # Its text can have been read in again meanwhile: then once more.
@@ -576,6 +607,16 @@ class Recordings:
             await asyncio.to_thread(work.remove_tracks, folder)
             await self._finished(doc_id)
         await self._publish(doc_id, parts_changed=bool(landed) or used, voice_changed=used)
+
+    async def _land(self, row: aiosqlite.Row, done: dict[str, Any], complete: bool) -> list[str] | None:
+        """The parts in place, and the rows that say so: never only one of the two."""
+        doc_id, voice_id = row["document_id"], row["voice_id"]
+        landed = await asyncio.to_thread(_land, doc_id, voice_id, done)
+        if landed is not None:
+            # At the end all of them: the app can have been killed in between before.
+            every = [*done["placed"]["parts"], *done["placed"]["unread"]] if complete else landed
+            await mixed_voices.settle_rows(self.db, doc_id, every, (ENGINE_ID, voice_id))
+        return landed
 
     async def _other_book(self, row: aiosqlite.Row, match: dict[str, Any]) -> None:
         async with self._hold(row["document_id"], fitting=False):  # this is the fitting
@@ -612,8 +653,9 @@ class Recordings:
             here = mixed_voices.index_of(at, None, doc["position_sentence_id"]) if doc["position_sentence_id"] else 0
             if here >= until:
                 return False
-        await self._set(row, used=1)
+        # In this order: stopped in between, it is done once more.
         await self._give_voice(doc_id, (ENGINE_ID, row["voice_id"]))
+        await self._set(row, used=1)
         return True
 
     async def _to_own_voice(self, doc_id: str) -> bool:
@@ -654,7 +696,7 @@ class Recordings:
         """Writes the book's text from what was heard, when there is enough
         more than last time. Whether it is being read in now."""
         doc_id = row["document_id"]
-        heard_s = row["duration_s"] if row["heard"] else self._heard_s.get(doc_id, 0.0)
+        heard_s = row["duration_s"] if row["heard"] else await self._heard_so_far(doc_id)
         waiting = row["doc_status"] == "extracting" and row["extract_stage"] == "listening"
         if not waiting and row["doc_status"] != "ready":
             return True
@@ -695,6 +737,15 @@ class _Gone(Exception):
 
 class _AnotherFirst(Exception):
     pass
+
+
+async def _without_text_tx(tx: Transaction, doc_id: str) -> None:
+    """A book whose text was still to come from the recording that it loses."""
+    await tx.execute(
+        "UPDATE documents SET status = 'failed', extract_stage = NULL, error = 'Its audiobook was taken away before "
+        "it had a text.' WHERE id = ? AND status = 'extracting' AND extract_stage = 'listening' AND total_words IS NULL",
+        (doc_id,),
+    )
 
 
 def _chapters(files: list[dict[str, Any]]) -> list[tuple[int, float, str]]:
@@ -757,7 +808,18 @@ def _swap_back(doc_dir: Path, voice_id: str, swapped: bool) -> None:
 
 def _settle_folders(voices: dict[str, str]) -> None:
     """The app was closed right while a recording took the place of another:
-    the rows say whether it did."""
+    the rows say whether it did. Or while it went to another book."""
+    for note in get_docs_dir().glob(f"*/{FOLDER}/{MOVING}"):
+        try:
+            sides = json.loads(note.read_text(encoding="utf-8"))
+            for doc_id, voice_id in (sides["from"], sides["to"]):
+                if voices.get(doc_id) == voice_id and doc_id != note.parent.parent.name:
+                    _move_folder(note.parent, get_docs_dir() / doc_id / FOLDER)
+                    note = get_docs_dir() / doc_id / FOLDER / MOVING
+                    break
+            note.unlink(missing_ok=True)
+        except (OSError, ValueError, KeyError, TypeError):
+            _log.warning("couldn't settle %s", note, exc_info=True)
     for path in get_docs_dir().glob(f"*/{FOLDER}-*.tmp"):
         doc_dir = path.parent
         voice_id = path.name.removeprefix(f"{FOLDER}-").removesuffix(_OLD).removesuffix(_NEW)
@@ -791,13 +853,14 @@ def _audio_dir(doc_id: str, voice_id: str) -> Path:
     return audio_store.chunk_audio_dir(doc_id, ENGINE_ID, voice_id, audio_store.BASE_SPEED)
 
 
-def _parts_missing(doc_id: str, voice_id: str) -> bool:
+def _parts_missing(doc_id: str, voice_id: str, known: set[str]) -> bool:
+    """`known`: the parts there is a row for."""
     try:
         ids = {c["id"] for c in chunk_store.load_chunks_sync(doc_id)}
     except (OSError, ValueError):
         return False  # no text yet
     try:
-        return not ids <= {p.stem for p in _audio_dir(doc_id, voice_id).glob("*.opus")}
+        return not ids <= known & {p.stem for p in _audio_dir(doc_id, voice_id).glob("*.opus")}
     except OSError:
         return True
 

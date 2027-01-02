@@ -8,6 +8,7 @@ import * as api from "../../api/client";
 import { docEventsUrl, subscribeToEvents } from "../../api/sse";
 import type { ChunkFailedEvent, ChunkReadyEvent, Document } from "../../api/types";
 import { decodedChunks, useAudioStore } from "../../store/audio";
+import { RECORDING } from "../../lib/recording";
 import { useReaderStore } from "../../store/reader";
 import type { MediaElementEngine } from "../MediaElementEngine";
 import { handOverCachedAfter } from "../needChunk";
@@ -191,12 +192,20 @@ export function refreshChunkDurations(doc: Document, rt?: PlayerRuntime): void {
       if (seq !== durationsRequestSeq) return;
       const cur = useReaderStore.getState().currentDoc;
       if (!cur || cur.id !== doc.id) return;
-      useAudioStore.getState().setChunkDurations(res.durations);
+      useAudioStore.getState().setChunkDurations(withoutUnread(cur, res.durations));
       if (rt) rt.synthSpeedX = res.synth_speed_x ?? null;
     })
     .catch(() => {
       // Silently ignore errors on fetching durations
     });
+}
+
+/** What the narrator doesn't read has a moment of silence for its audio, which
+ * is never played: no time in the clock. */
+function withoutUnread(doc: Document, durations: (number | null)[]): (number | null)[] {
+  if (doc.engine_id !== RECORDING) return durations;
+  const unread = new Set(getChunks().filter((c) => c.skipped).map((c) => c.index));
+  return durations.map((d, i) => (unread.has(i) ? 0 : d));
 }
 
 /** Debounced (trailing) `refreshChunkDurations`. */

@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { Document } from "../api/types";
 import { addToCollection } from "../api/client";
 import { useCollectionsStore } from "./collections";
-import { isAudioFile } from "../lib/recording";
+import { isAudioFile, isLockedAudio, lockedProblem } from "../lib/recording";
 import { useReaderStore } from "./reader";
 
 /** The message shown for an upload that failed. `uploadAndTrack` throws
@@ -24,6 +24,7 @@ export const MIME_TYPES = ["application/pdf", "application/epub+zip"];
 export function fileProblem(file: File): string | null {
   const name = file.name.toLowerCase();
   if (name.endsWith(".doc")) return "Old Word documents (.doc) can't be read. Save it as .docx first.";
+  if (isLockedAudio(file)) return lockedProblem(file);
   if (isAudioFile(file)) return "This is an audiobook: add it with Add book… in All books.";
   if (!EXTENSIONS.some((e) => name.endsWith(e)) && !MIME_TYPES.includes(file.type)) {
     return "Only PDF, EPUB, MOBI, Word (.docx), text and Markdown files are supported.";

@@ -74,6 +74,7 @@ def markdown(
         done = complete or end <= heard_s * 1000
         found = paragraphs(words[begin:at], complete=done)
         if found:
+            name = " ".join(name.split())
             if name or len(names) > 1:
                 body += [f"## {_escape(name or f'{i + 1}')}", ""]
             for p in found:

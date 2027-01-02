@@ -24,6 +24,8 @@ import {
   isActivePlaybackState,
   isChunkSkipped,
   type PlayerRuntime,
+  NOTHING_READ,
+  nothingReadFrom,
 } from "./playerRuntime";
 import { walkSeekOffset } from "./playbackMath";
 import { wordsInUnits } from "../lib/codePoints";
@@ -375,6 +377,10 @@ export async function play(rt: PlayerRuntime): Promise<void> {
   if (from && fromChunk) {
     const sentence = getSentenceMap().get(from);
     moveSpot(rt, fromChunk, sentence ? startOfSentence(fromChunk, sentence) : 0, from);
+  } else if (from === null && nothingReadFrom(useAudioStore.getState().currentChunkId)) {
+    // Not "the book is over": that would lose the place.
+    useReaderStore.getState().setNotice(NOTHING_READ);
+    return;
   } else if (from === "start" || rt.engine?.getState() === "ended") {
     // The book is over: from the start again.
     const start = defaultStartChunk(getChunks(), getBlockMap(), { ...(getSkipPrefs() ?? d), start_sentence_id: d.start_sentence_id });

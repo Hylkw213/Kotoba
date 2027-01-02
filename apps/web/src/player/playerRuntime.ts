@@ -262,6 +262,16 @@ export function nextPlayableChunkId(chunkId: string): string | undefined {
   return undefined;
 }
 
+/** The place is in a part the narrator of this recording doesn't read, and
+ * nothing they do read follows: there is nothing to play from here. */
+export function nothingReadFrom(chunkId: string | null | undefined): boolean {
+  if (!chunkId || getDoc()?.engine_id !== RECORDING) return false;
+  const chunk = getChunks().find((c) => c.id === chunkId);
+  return !!chunk?.skipped && !useReaderStore.getState().textPartial && nextPlayableChunkId(chunkId) === undefined;
+}
+
+export const NOTHING_READ = "The narrator doesn't read the book from here on. Choose an earlier place, or another voice.";
+
 /** "Actively playing" per the plan's `toggle()` semantics -- used both to
  * decide whether `toggle()` should pause vs. play, and whether
  * `seekToSentence` needs to explicitly start playback afterward. */
