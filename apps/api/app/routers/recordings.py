@@ -118,7 +118,7 @@ async def add_recording(
     try:
         saved = await _save(files, folder)
         infos = [f for _, f in saved]
-        saved = [saved[i] for i in audio_files.in_order(infos)]
+        saved = [saved[i] for i in audio_files.in_order(infos, [f.filename or "" for f in files])]
         infos = [f for _, f in saved]
         found_title, author = audio_files.title_of(infos)
         if await request.is_disconnected():

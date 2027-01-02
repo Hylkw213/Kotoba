@@ -122,7 +122,8 @@ export async function uploadDocument(file: File, once = false): Promise<Document
  * it becomes a book of its own. Answers that book. */
 export function addRecording(files: File[], docId: string | null, signal?: AbortSignal): Promise<Document> {
   const form = new FormData();
-  for (const file of files) form.append("files", file);
+  // With its folder: the api puts them in order by it ("Disc 2/01.mp3").
+  for (const file of files) form.append("files", file, file.webkitRelativePath || file.name);
   if (docId) form.append("document_id", docId);
   return request<Document>("/api/recordings", { method: "POST", body: form, signal });
 }

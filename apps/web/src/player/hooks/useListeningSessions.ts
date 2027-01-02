@@ -7,6 +7,7 @@ import { useEffect } from "react";
 import * as api from "../../api/client";
 import { useAudioStore } from "../../store/audio";
 import { useReaderStore } from "../../store/reader";
+import { bookEnded } from "../playerRuntime";
 import { ListeningSessionTracker, type SessionSample } from "../listeningSessions";
 
 let active: ListeningSessionTracker | null = null;
@@ -22,7 +23,7 @@ function sample(): SessionSample {
   return {
     docId: a.docId,
     playing: a.playbackState === "playing",
-    ended: a.playbackState === "ended",
+    ended: bookEnded(),
     sentenceId: a.currentSentenceId,
     speed: useReaderStore.getState().currentDoc?.speed ?? 1,
   };

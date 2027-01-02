@@ -22,6 +22,7 @@ vi.mock("./playerRuntime", () => ({
   getSentenceMap: () => new Map([["s1", { char_start: 0, char_end: 40 }], ["s2", { char_start: 20, char_end: 40 }]]),
   isActivePlaybackState: (s: string) => s === "playing",
   isChunkSkipped: vi.fn(),
+  nothingReadFrom: () => false,
 }));
 
 import { afterEach } from "vitest";

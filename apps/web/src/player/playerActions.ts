@@ -26,6 +26,7 @@ import {
   type PlayerRuntime,
   NOTHING_READ,
   nothingReadFrom,
+  recordingStopsAt,
 } from "./playerRuntime";
 import { walkSeekOffset } from "./playbackMath";
 import { wordsInUnits } from "../lib/codePoints";
@@ -143,6 +144,14 @@ function performSeek(
   syncChapterForChunk(rt, chunk.id, true);
   const wasActive = isActivePlaybackState(rt.engine.getState());
   const sentence = getSentenceMap().get(sentenceId);
+  if (nothingReadFrom(chunk.id)) {
+    // Nothing to play: only the place, on this very sentence.
+    if (wasActive) rt.engine.pause();
+    moveSpot(rt, chunk, 0, sentenceId);
+    persistPositionNow(rt);
+    useReaderStore.getState().setNotice(NOTHING_READ);
+    return;
+  }
   let offset = 0;
   if (chunk.id === sentenceChunk.id && sentence) {
     offset = offsetForSentenceInChunk(
@@ -377,7 +386,10 @@ export async function play(rt: PlayerRuntime): Promise<void> {
   if (from && fromChunk) {
     const sentence = getSentenceMap().get(from);
     moveSpot(rt, fromChunk, sentence ? startOfSentence(fromChunk, sentence) : 0, from);
-  } else if (from === null && nothingReadFrom(useAudioStore.getState().currentChunkId)) {
+  } else if (
+    from === null &&
+    (rt.engine?.getState() === "ended" ? recordingStopsAt : nothingReadFrom)(useAudioStore.getState().currentChunkId)
+  ) {
     // Not "the book is over": that would lose the place.
     useReaderStore.getState().setNotice(NOTHING_READ);
     return;

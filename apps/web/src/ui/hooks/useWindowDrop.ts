@@ -31,7 +31,13 @@ function filesOf(data: DataTransfer): File[] | Promise<File[]> {
 async function inside(entry: FileSystemEntry): Promise<File[]> {
   if (entry.name.startsWith(".")) return [];
   try {
-    if (entry.isFile) return [await new Promise<File>((ok, no) => (entry as FileSystemFileEntry).file(ok, no))];
+    if (entry.isFile) {
+      const file = await new Promise<File>((ok, no) => (entry as FileSystemFileEntry).file(ok, no));
+      // As an <input> that takes folders says it; a dropped file doesn't.
+      const path = entry.fullPath.replace(/^\//, "");
+      if (path.includes("/")) Object.defineProperty(file, "webkitRelativePath", { value: path });
+      return [file];
+    }
     const reader = (entry as FileSystemDirectoryEntry).createReader();
     const found: FileSystemEntry[] = [];
     // It gives them in batches; an empty one is the end.

@@ -270,7 +270,29 @@ export function nothingReadFrom(chunkId: string | null | undefined): boolean {
   return !!chunk?.skipped && !useReaderStore.getState().textPartial && nextPlayableChunkId(chunkId) === undefined;
 }
 
-export const NOTHING_READ = "The narrator doesn't read the book from here on. Choose an earlier place, or another voice.";
+/** More of the book than this after the last part that is read: it is not the
+ * end of the book, but of a recording of only its first part. Less is an
+ * afterword, a licence. In step with `reading_progress.py`. */
+const MUCH_UNREAD = 0.1;
+
+/** The voice can go no further from here, while the book isn't over. */
+export function recordingStopsAt(chunkId: string | null | undefined): boolean {
+  if (nothingReadFrom(chunkId)) return true;
+  if (!chunkId || getDoc()?.engine_id !== RECORDING || useReaderStore.getState().textPartial) return false;
+  const chunks = getChunks();
+  const chunk = chunks.find((c) => c.id === chunkId);
+  if (!chunk || nextPlayableChunkId(chunkId) !== undefined) return false;
+  const end = chunks.reduce((n, c) => Math.max(n, c.char_end), 0);
+  return end > 0 && (end - chunk.char_end) / end > MUCH_UNREAD;
+}
+
+/** The voice has come to the end of the book. */
+export function bookEnded(): boolean {
+  const { playbackState, currentChunkId } = useAudioStore.getState();
+  return playbackState === "ended" && !recordingStopsAt(currentChunkId);
+}
+
+export const NOTHING_READ = "The recording goes no further than this. Choose an earlier place, or another voice for the rest.";
 
 /** "Actively playing" per the plan's `toggle()` semantics -- used both to
  * decide whether `toggle()` should pause vs. play, and whether
