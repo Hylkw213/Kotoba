@@ -944,3 +944,24 @@ def test_a_line_break_in_a_chapters_title_stays_in_the_heading():
         [[" Hello.", 0, 500]], [(0.0, "Chapter\n- Two")], title="T", author="", language="en", heard_s=1, complete=True
     )
     assert "## Chapter - Two\n" in text
+
+
+async def test_an_audiobook_in_a_folder_per_disc_is_in_order(client, listener):
+    pieces = [("Oz/Disc 2/01.wav", READ[4:]), ("Oz/Disc 1/02.wav", READ[2:4]), ("Oz/Disc 1/01.wav", READ[:2])]
+    doc_id = (await add(client, [(name, spoken(t)) for name, t in pieces])).json()["id"]
+    _, _, chunks = await read_by(client, doc_id)
+    text = " ".join(c["text"] for c in chunks)
+    assert [text.index(t) for t in READ] == sorted(text.index(t) for t in READ)
+
+
+async def test_at_the_end_of_a_recording_the_book_is_read_unless_much_is_left(client, listener):
+    async def progress_at_the_end(text: str) -> float:
+        doc_id = await book(client, text)
+        await add(client, spoken(READ), doc_id)
+        _, _, chunks = await read_by(client, doc_id)
+        last = [c for c in chunks if not c["skipped"]][-1]
+        await client.put(f"/api/docs/{doc_id}/position", json={"position_sentence_id": last["sentence_ids"][-1]})
+        return (await client.get(f"/api/docs/{doc_id}")).json()["reading_progress"]
+
+    assert await progress_at_the_end(BOOK + "## Afterword\n\nNobody reads this.\n") == 1
+    assert await progress_at_the_end(BOOK + "## Part two\n\n" + "Nobody reads all of this either. " * 40) < 0.9

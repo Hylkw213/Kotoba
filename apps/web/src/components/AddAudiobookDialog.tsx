@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import type { Document } from "../api/types";
 import { formatBytes } from "../lib/format";
 import { normalizeForSearch } from "../lib/bookSearch";
-import { AUDIO_EXTENSIONS, inOrder, isAudioFile, isLockedAudio, lockedProblem } from "../lib/recording";
+import { AUDIO_EXTENSIONS, inOrder, isAudioFile, isLockedAudio, lockedProblem, pathOf } from "../lib/recording";
 import { useAsyncAction } from "../lib/useAsyncAction";
 import { useReaderStore } from "../store/reader";
 import { useRecordingsStore } from "../store/recordings";
@@ -82,7 +82,7 @@ export function AddAudiobookDialog({ chosen, docId, onClose, onAdded }: {
       setKind("ebook");
     }
     setLeftOut(notUsed(more, docId !== undefined));
-    setFiles((had) => inOrder([...had, ...more.filter((f) => isAudioFile(f) && !had.some((h) => h.name === f.name && h.size === f.size))]));
+    setFiles((had) => inOrder([...had, ...more.filter((f) => isAudioFile(f) && !had.some((h) => pathOf(h) === pathOf(f) && h.size === f.size && h.lastModified === f.lastModified))]));
   };
   useWindowDrop(addMore);
   const add = () =>
@@ -133,14 +133,14 @@ export function AddAudiobookDialog({ chosen, docId, onClose, onAdded }: {
         <ul className="add-books-files">
           {files.map((f) => (
             <ItemRow
-              key={`${f.name} ${f.size}`}
+              key={`${pathOf(f)} ${f.size} ${f.lastModified}`}
               cover={<Cover size="sm" mark={f.name.split(".").pop()!.toUpperCase().slice(0, 4)} />}
-              title={f.name}
-              tip={f.name}
+              title={pathOf(f).split("/").slice(-2).join("/")}
+              tip={pathOf(f)}
               meta={formatBytes(f.size)}
               trailing={
                 files.length > 1 && (
-                  <IconButton label={`Leave out ${f.name}`} size="sm" onClick={() => setFiles(files.filter((x) => x !== f))}>
+                  <IconButton label={`Leave out ${pathOf(f)}`} size="sm" onClick={() => setFiles(files.filter((x) => x !== f))}>
                     <IconClose />
                   </IconButton>
                 )

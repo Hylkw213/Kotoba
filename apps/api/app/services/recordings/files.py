@@ -124,14 +124,14 @@ def natural(name: str) -> list[Any]:
     return [(0, int(x), "") if x.isdigit() else (1, 0, x) for x in re.split(r"(\d+)", name.casefold()) if x]
 
 
-def in_order(files: Sequence[AudioFile]) -> list[int]:
+def in_order(files: Sequence[AudioFile], paths: Sequence[str] = ()) -> list[int]:
     """Which file comes when: by track number when every file has its own,
-    else by name."""
+    else by name. `paths`: the names with their folders ("Disc 2/01.mp3")."""
     at = range(len(files))
     numbers = [(f.disc or 0, f.track) for f in files]
     if all(t is not None for _, t in numbers) and len(set(numbers)) == len(files):
         return sorted(at, key=lambda i: (numbers[i][0], numbers[i][1] or 0))
-    return sorted(at, key=lambda i: natural(files[i].name))
+    return sorted(at, key=lambda i: natural((paths or [f.name for f in files])[i]))
 
 
 _NUMBERED = re.compile(r"^[\s\d._-]*$")

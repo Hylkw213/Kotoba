@@ -1,5 +1,5 @@
 /** Audiobooks read by a person (`store/recordings.ts`). */
-import type { Recording } from "../api/types";
+import type { Recording, StorageDoc } from "../api/types";
 
 /** The `engine_id` of a book that is read by one. */
 export const RECORDING = "recording";
@@ -27,7 +27,12 @@ export function isAudioFile(file: File): boolean {
 /** As they are listed: "Part 2" before "Part 10". The api goes by the track
  * numbers in the files first. */
 export function inOrder(files: File[]): File[] {
-  return [...files].sort((a, b) => byName.compare(a.name, b.name));
+  return [...files].sort((a, b) => byName.compare(pathOf(a), pathOf(b)));
+}
+
+/** "Disc 2/01.mp3" for a file out of a folder: its name alone says too little. */
+export function pathOf(file: File): string {
+  return file.webkitRelativePath || file.name;
 }
 
 /** What is being done with it, in a few words, or null when that is over. */
@@ -36,4 +41,10 @@ export function recordingProgress(r: Recording): string | null {
   if (r.status === "waiting") return "Waiting for its turn";
   if (r.status === "listening") return r.stage === "downloading" ? `Downloading${pct}` : `Listening${pct}`;
   return r.status === "matching" ? `Almost ready${pct}` : null;
+}
+
+/** What "Delete audio" takes away: an audiobook read by a person stays (it is
+ * removed in the book's voice panel). */
+export function deletableAudio(doc: StorageDoc): number {
+  return doc.audio_bytes - doc.voices.reduce((n, v) => n + (v.engine_id === RECORDING ? v.bytes : 0), 0);
 }

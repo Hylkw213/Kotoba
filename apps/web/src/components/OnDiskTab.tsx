@@ -34,7 +34,7 @@ import { IconNavTrash } from "../ui/icons";
 import { MoveAudioDialog, StorageLocations, useStorageLocations } from "./StorageLocations";
 import { PrepareDialog } from "./PrepareDialog";
 import { formatBytes } from "../lib/format";
-import { RECORDING } from "../lib/recording";
+import { deletableAudio as deletable } from "../lib/recording";
 import {
   ActionBar,
   Button,
@@ -110,12 +110,6 @@ export function mixLabel(doc: StorageDoc, engines: Engine[]): string | null {
       return `${name ?? "Deleted voice"} ${pct < 1 ? "<1" : pct}%`;
     })
     .join(", ");
-}
-
-/** What "Delete audio" takes away: an audiobook read by a person stays (it is
- * removed in the book's voice panel). */
-function deletable(doc: StorageDoc): number {
-  return doc.audio_bytes - doc.voices.reduce((n, v) => n + (v.engine_id === RECORDING ? v.bytes : 0), 0);
 }
 
 export function OnDiskTab({
@@ -365,7 +359,8 @@ export function OnDiskTab({
   const shownSelected = shownIds.filter((id) => selected.has(id)).length;
   // Selected books that still have audio (a delete or refresh can drop some).
   const picked = books.filter((b) => selected.has(b.doc.doc_id));
-  const pickedBytes = picked.reduce((n, b) => n + deletable(b.doc), 0);
+  const pickedDeletable = picked.filter((b) => deletable(b.doc) > 0);
+  const pickedBytes = pickedDeletable.reduce((n, b) => n + deletable(b.doc), 0);
   const pickedDocs = picked.map((b) => byId.get(b.doc.doc_id)).filter((d): d is Document => !!d);
   function toggle(id: string) {
     setBulkError(null);
@@ -589,7 +584,7 @@ export function OnDiskTab({
                       text={
                         <>
                           Delete {formatBytes(pickedBytes)} of audio from{" "}
-                          {picked.length === 1 ? "1 book" : `${picked.length} books`}? The books stay in the library.
+                          {pickedDeletable.length === 1 ? "1 book" : `${pickedDeletable.length} books`}? The books stay in the library.
                         </>
                       }
                     >
@@ -597,7 +592,7 @@ export function OnDiskTab({
                         variant="destructive"
                         size="lg"
                         pill
-                        onClick={() => void deleteSelected(picked.filter((b) => deletable(b.doc) > 0).map((b) => b.doc.doc_id))}
+                        onClick={() => void deleteSelected(pickedDeletable.map((b) => b.doc.doc_id))}
                       >
                         Delete
                       </Button>

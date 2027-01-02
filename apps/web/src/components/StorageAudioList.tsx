@@ -4,6 +4,7 @@ import { globalEventsUrl, subscribeToEvents } from "../api/sse";
 import type { StorageAudio } from "../api/types";
 import { useReaderStore } from "../store/reader";
 import { formatBytes } from "../lib/format";
+import { deletableAudio } from "../lib/recording";
 import { Button, EmptyState, ErrorText, InlineConfirm, ItemRow } from "../ui";
 
 /** While a book is being prepared storage changes with no event, so it is
@@ -121,6 +122,8 @@ export function StorageAudioList() {
                 : `In the queue · ${pct}% prepared`
               : prepared
               ? "Prepared"
+              : deletableAudio(d) === 0
+              ? "Audiobook read by a person"
               : "Audio made while listening";
             return (
               <ItemRow
@@ -143,7 +146,7 @@ export function StorageAudioList() {
                       >
                         Delete audio? You can prepare it again later.
                       </InlineConfirm>
-                    ) : (
+                    ) : deletableAudio(d) > 0 && (
                       <Button aria-label={`Delete audio for ${d.title}`} onClick={() => setConfirmId(d.doc_id)}>
                         Delete audio
                       </Button>

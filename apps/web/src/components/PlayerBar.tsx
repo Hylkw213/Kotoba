@@ -661,7 +661,7 @@ export function PlayerBar({
     // plainly instead of blaming synthesis.
     notice = BUFFERING_STALLED_LABEL;
     noticeTitle = "This audio is already synthesized, but playback hasn't resumed";
-  } else if (readAloud && recording && recording.status !== "ready" && playbackState === "buffering" && (stall || !currentChunkAudioReady)) {
+  } else if (readAloud && recording && recording.status !== "ready" && ["buffering", "loading", "seeking"].includes(playbackState) && (stall || !currentChunkAudioReady)) {
     notice = recording.error ? "The audiobook couldn\u2019t be read further" : "Kotoba hasn\u2019t listened to this part yet\u2026";
     noticeTitle = recording.error ?? "Playback goes on by itself once this part has been heard";
   } else if (stall && !engineUnreachable) {

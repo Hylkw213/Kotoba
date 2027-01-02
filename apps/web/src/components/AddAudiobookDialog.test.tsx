@@ -106,6 +106,15 @@ describe("adding an audiobook", () => {
     expect(document.body.textContent).toContain("Left out: two.epub.");
   });
 
+  it("keeps the discs of an audiobook apart", async () => {
+    const from = (path: string) => Object.defineProperty(audio(path.split("/").at(-1)!), "webkitRelativePath", { value: path });
+    const files = ["Oz/Disc 2/01.mp3", "Oz/Disc 10/01.mp3", "Oz/Disc 1/01.mp3", "Oz/Disc 1/02.mp3"].map(from);
+    await show(<AddAudiobookDialog chosen={files} onClose={() => {}} />);
+    await click("Add audiobook");
+    expect(api.addRecording.mock.calls[0][0]).toEqual([files[2], files[3], files[0], files[1]]);
+    expect(document.body.textContent).toContain("Disc 2/01.mp3");
+  });
+
   it("says why it couldn't be added, and stays open", async () => {
     api.addRecording.mockRejectedValue(new Error("book.mp3 can't be read."));
     const onClose = vi.fn();

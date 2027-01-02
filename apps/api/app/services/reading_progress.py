@@ -25,6 +25,7 @@ import logging
 from pathlib import Path
 
 from app.services import chunk_store
+from app.services.recording_parts import unread_parts
 
 _log = logging.getLogger(__name__)
 
@@ -83,6 +84,8 @@ def is_last_read(doc_dir: Path, sentence_id: str | None, by_kind: dict[str, bool
     short that its last chunk starts well before 99%. `by_kind`: the kinds of
     block this book leaves out (`documents.skip_kinds`). Reads two files the
     first time: call off the event loop."""
+    if by_kind.get("unread"):
+        return _is_last_recorded(doc_dir, sentence_id)
     path = doc_dir / "text.json"
     try:
         mtime_ns = path.stat().st_mtime_ns
@@ -106,6 +109,26 @@ def is_last_read(doc_dir: Path, sentence_id: str | None, by_kind: dict[str, bool
         if read:
             return False
     return False
+
+
+# More of the book than this after the last part a recording has: that is a
+# recording of its first part, not an afterword. In step with `playerRuntime.ts`.
+MUCH_UNREAD = 0.1
+
+
+def _is_last_recorded(doc_dir: Path, sentence_id: str | None) -> bool:
+    try:
+        chunks = chunk_store.load_chunks_from_dir_sync(doc_dir)
+    except (OSError, ValueError):
+        return False
+    unread = unread_parts(doc_dir)
+    at = next((i for i in reversed(range(len(chunks))) if unread.get(chunks[i]["id"]) != chunks[i].get("text_hash")), None)
+    if at is None or not sentence_id:
+        return False
+    end = chunks[-1]["char_end"]
+    if end <= 0 or (end - chunks[at]["char_end"]) / end > MUCH_UNREAD:
+        return False
+    return sentence_id in chunks[at]["sentence_ids"][-1:] or any(sentence_id in c["sentence_ids"] for c in chunks[at + 1 :])
 
 
 def invalidate(doc_dir: Path) -> None:

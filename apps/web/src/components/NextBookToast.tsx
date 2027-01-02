@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { nextBook } from "../lib/nextBook";
 import { usePlayer } from "../player/PlayerContext";
+import { bookEnded } from "../player/playerRuntime";
 import { useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { useReadNextStore } from "../store/readNext";
@@ -11,7 +12,7 @@ import { Toast } from "./Toast";
  * itself. */
 export function NextBookToast() {
   const player = usePlayer();
-  const ended = useAudioStore((s) => s.playbackState === "ended");
+  const ended = useAudioStore((s) => s.playbackState === "ended" && bookEnded());
   const current = useReaderStore((s) => s.currentDoc);
   const documents = useReaderStore((s) => s.documents);
   const readNext = useReadNextStore((s) => s.ids);

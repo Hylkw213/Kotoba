@@ -3,7 +3,7 @@ import type { Chunk, Document, DocumentText } from "../api/types";
 import { decodedChunks, useAudioStore } from "../store/audio";
 import { useReaderStore } from "../store/reader";
 import { play, readTo } from "./playerActions";
-import { createPlayerRuntime } from "./playerRuntime";
+import { bookEnded, createPlayerRuntime } from "./playerRuntime";
 
 const s = (id: string, from: number) => ({ id, block_id: "b1", char_start: from, char_end: from + 4 });
 const text = {
@@ -91,7 +91,17 @@ describe("readTo", () => {
     expect(rt.engine!.play).not.toHaveBeenCalled();
     expect(rt.engine!.seekToChunk).not.toHaveBeenCalled();
     expect(useAudioStore.getState().currentSentenceId).toBe("s3");
-    expect(useReaderStore.getState().notice).toContain("The narrator doesn't read");
+    expect(useReaderStore.getState().notice).toContain("goes no further");
+  });
+
+  it("doesn't take the end of a recording of only the first part for the end of the book", async () => {
+    const { rt } = setup("ended");
+    useReaderStore.setState((st) => ({ chunks: [chunks[0], { ...chunks[1], skipped: true }], textPartial: false, currentDoc: { ...st.currentDoc!, engine_id: "recording" } }));
+    expect(bookEnded()).toBe(false); // a third of the text is left
+    await play(rt);
+    expect(rt.engine!.play).not.toHaveBeenCalled();
+    useReaderStore.setState({ chunks: [{ ...chunks[0], char_end: 11 }, { ...chunks[1], char_start: 11, skipped: true }] });
+    expect(bookEnded()).toBe(true); // an afterword nobody reads
   });
 
   it("leaves the voice alone while it reads", () => {
