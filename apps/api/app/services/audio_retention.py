@@ -104,6 +104,7 @@ async def forget_audio_and_exports(app: FastAPI, doc_id: str) -> None:
     await asyncio.to_thread(audio_store.remove_tree, get_docs_dir() / doc_id / "exports", True)
     async with app.state.db.transaction() as tx:
         await tx.execute("DELETE FROM jobs WHERE doc_id = ? AND kind = 'export' AND status = 'done'", (doc_id,))
+    app.state.recordings.text_changed(doc_id)  # an audiobook's parts are cut from it again
 
 
 def _remove_audio(folder: Path, doc_dir: Path) -> None:

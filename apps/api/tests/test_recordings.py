@@ -4,9 +4,11 @@ its own pitch, and the recognizer of these tests knows which word that is."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import json
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,12 +17,13 @@ import time
 import wave
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from app.config import get_data_dir, get_docs_dir
-from app.services import audio_retention, backup, documents
+from app.services import audio_locations, audio_moves, audio_retention, backup, documents
 from app.services.events import GLOBAL_TOPIC
 from app.services.learning import assets, worker
 from app.services.recordings import files as audio_files
@@ -486,6 +489,95 @@ async def test_one_that_is_partly_the_book_is_used_once_all_is_heard(client, lis
     doc, state, _ = await read_by(client, doc_id)
     assert jobs.SAME_BOOK <= state["match"]["share_of_speech"] < jobs.SURELY_SAME
     assert doc["engine_id"] == "recording"
+
+
+@pytest.fixture
+def other_drive(tmp_path, monkeypatch):
+    """A folder that, as on another drive, nothing can be renamed into. Made the
+    default place for audio; `.out()` takes it away, and gives what puts it back."""
+    monkeypatch.setattr(audio_moves, "WATCH_S", 0.05)
+    monkeypatch.setattr(audio_moves, "HEADROOM_BYTES", 0)
+    replace, hdd = Path.replace, tmp_path / "hdd"
+
+    def across(self, target):
+        if self.parent.name == work.CUT and str(hdd) in str(Path(target).parent.resolve()):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        return replace(self, target)
+
+    def out():
+        away = hdd.with_name("unplugged")
+        hdd.rename(away)
+        audio_locations.look()
+        return lambda: (shutil.rmtree(hdd, ignore_errors=True), away.rename(hdd), audio_locations.look())
+
+    monkeypatch.setattr(Path, "replace", across)
+    hdd.mkdir()
+    return SimpleNamespace(path=hdd, out=out)
+
+
+async def _add_drive(client, drive) -> str:
+    return (await client.post("/api/storage/locations", json={"path": str(drive.path)})).json()["locations"][-1]["id"]
+
+
+def _on(drive) -> int:
+    return len(list(drive.path.rglob("audio/recording/*/1.0/*.opus")))
+
+
+async def test_its_parts_go_to_another_drive_and_back(client, listener, other_drive):
+    at = await _add_drive(client, other_drive)
+    await client.put(f"/api/storage/locations/{at}/default")
+    doc_id = await book(client)
+    await add(client, spoken(READ), doc_id)
+    doc, _, chunks = await read_by(client, doc_id)
+    assert _on(other_drive) == len(chunks)
+    assert not list(other_drive.path.rglob("*.tmp"))
+    assert all([(await part(client, doc, c, "opus")).status_code == 200 for c in chunks])
+
+    await client.post("/api/storage/moves", json={"doc_ids": [doc_id], "to": "internal"})
+
+    async def moved():
+        return not (await client.get("/api/storage/locations")).json()["moves"]
+
+    await reaches(moved)
+    assert _on(other_drive) == 0
+    assert all([(await part(client, doc, c, "opus")).status_code == 200 for c in chunks])
+
+
+async def test_it_waits_for_the_drive_of_its_book(client, slowly, other_drive):
+    at = await _add_drive(client, other_drive)
+    await client.put(f"/api/storage/locations/{at}/default")
+    doc_id = await book(client)
+    audio_locations.ensure(get_docs_dir() / doc_id)
+    back = other_drive.out()
+    await add(client, spoken(READ), doc_id)
+    recordings = client.app.state.recordings
+
+    async def waits():
+        return doc_id in recordings.without_drive and (await recordings.row(doc_id))["heard"]
+
+    await reaches(waits)
+    state = (await client.get(f"/api/docs/{doc_id}/recording")).json()
+    assert state["status"] == "matching" and state["error"] is None
+    assert not other_drive.path.exists()  # nothing written where the drive would be
+    back()
+    _, _, chunks = await read_by(client, doc_id)
+    assert _on(other_drive) == len(chunks)
+
+
+async def test_a_drive_given_up_its_parts_are_cut_again(client, listener, other_drive):
+    at = await _add_drive(client, other_drive)
+    await client.put(f"/api/storage/locations/{at}/default")
+    doc_id = await book(client)
+    await add(client, spoken(READ), doc_id)
+    doc, _, chunks = await read_by(client, doc_id)
+    other_drive.out()
+    r = await client.delete(f"/api/storage/locations/{at}", params={"forget": True})
+    assert r.status_code < 300, r.text
+
+    async def there():
+        return all([(await part(client, doc, c, "opus")).status_code == 200 for c in chunks])
+
+    await reaches(there)
 
 
 async def test_a_failed_cut_is_told(client, listener, monkeypatch):

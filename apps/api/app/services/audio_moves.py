@@ -288,6 +288,8 @@ class AudioMoves:
                 background_tasks=app.state.background_tasks,
                 on_part_made=app.state.scheduler.complete_if_finished, only=waiting,
             )
+        if waiting := await here(app.state.recordings.without_drive):
+            app.state.recordings.drive_is_back(waiting)
         if unsure := await here(places.unsure):
             places.unsure.difference_update(unsure)
             await self._settle(unsure)

@@ -21,6 +21,7 @@ Progress goes out as `recording.changed` on the global topic and the book's.
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import logging
 import re
@@ -38,7 +39,9 @@ from fastapi import FastAPI
 from app.atomic_write import write_atomic
 from app.config import get_data_dir, get_docs_dir
 from app.db import Transaction
-from app.services import audio_store, chunk_store, disk_space, documents, generation, later_packages, mixed_voices, voice_levels
+from app.services import (
+    audio_locations, audio_store, chunk_store, disk_space, documents, generation, later_packages, mixed_voices, voice_levels,
+)
 from app.services.events import GLOBAL_TOPIC, REMOTE_TOPIC
 from app.services.learning import assets, worker
 from app.services.recording_parts import BEFORE, ENGINE_ID, FOLDER, PLACED, remember_voice, voice_before
@@ -99,6 +102,7 @@ class Recordings:
         # Books of which the recording is being changed: no job may start.
         self._held: Counter[str] = Counter()
         self._text_tries: dict[str, int] = {}
+        self.without_drive: set[str] = set()  # their audio is on a drive that isn't connected
 
     async def start(self) -> None:
         from app.services.recordings import work
@@ -119,6 +123,8 @@ class Recordings:
         self._wake_fit.set()
 
     async def _parts_missing(self, row: aiosqlite.Row) -> bool:
+        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / row["document_id"]):
+            return False  # not gone
         known = await self.db.execute_fetchall(
             "SELECT chunk_id FROM chunk_audio WHERE doc_id = ? AND engine_id = ? AND voice_id = ? "
             "AND status IN ('ready', 'degraded')", (row["document_id"], ENGINE_ID, row["voice_id"]),
@@ -385,6 +391,11 @@ class Recordings:
         """The book's parts are others, or are pronounced differently."""
         self._go_on(doc_id)
 
+    def drive_is_back(self, doc_ids: set[str]) -> None:
+        self.without_drive -= doc_ids
+        for doc_id in doc_ids:
+            self._go_on(doc_id)
+
     def _go_on(self, doc_id: str) -> None:
         self._to_fit[doc_id] = None
         self._wake_fit.set()
@@ -598,6 +609,8 @@ class Recordings:
         if row["doc_status"] != "ready":
             return  # `extract.done` brings it back here
         doc_dir = get_docs_dir() / doc_id
+        if await self._waits_for_drive(doc_id):
+            return
         folder = doc_dir / FOLDER
         files = json.loads(row["files_json"])
         # The text of an own book stops before what was heard last.
@@ -626,7 +639,12 @@ class Recordings:
         if done["other_book"] or too_little:
             await self._other_book(row, done["match"])
             return
-        landed = await mixed_voices.finish(self._land(row, done, complete))
+        try:
+            landed = await mixed_voices.finish(self._land(row, done, complete))
+        except OSError:
+            if await self._waits_for_drive(doc_id):
+                return  # it was taken out just now
+            raise
         if landed is None:
             return  # the text was replaced just now: `extract.done` comes next
         for part in landed:
@@ -643,6 +661,14 @@ class Recordings:
             await asyncio.to_thread(work.remove_tracks, folder)
             await self._finished(doc_id)
         await self._publish(doc_id, parts_changed=bool(landed) or used, voice_changed=used)
+
+    async def _waits_for_drive(self, doc_id: str) -> bool:
+        """`drive_is_back` goes on with it."""
+        self.without_drive.add(doc_id)  # before looking: it can come back right after
+        if await asyncio.to_thread(audio_locations.is_away, get_docs_dir() / doc_id):
+            return True
+        self.without_drive.discard(doc_id)
+        return False
 
     async def _land(self, row: aiosqlite.Row, done: dict[str, Any], complete: bool) -> list[str] | None:
         """The parts in place, and the rows that say so: never only one of the two."""
@@ -938,6 +964,22 @@ def _playable_until(doc_id: str) -> int:
         return 0
 
 
+def _put(made: Path, at: Path) -> None:
+    """Moves a file, also to another drive."""
+    try:
+        made.replace(at)
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+        tmp = at.with_name(f"{at.name}.tmp")
+        try:
+            shutil.copyfile(made, tmp)
+            tmp.replace(at)
+        finally:
+            tmp.unlink(missing_ok=True)
+        made.unlink(missing_ok=True)
+
+
 def _land(doc_id: str, voice_id: str, done: dict[str, Any]) -> list[str] | None:
     """Puts the parts that were cut in place. None: for a text the book doesn't
     have any more."""
@@ -951,12 +993,13 @@ def _land(doc_id: str, voice_id: str, done: dict[str, Any]) -> list[str] | None:
         wanted = {**{i: p[2] for i, p in placed["parts"].items()}, **placed["unread"]}
         if any(now.get(i, "") != h for i, h in wanted.items()):
             return None
+        audio_locations.ensure(doc_dir)
         target.mkdir(parents=True, exist_ok=True)
         derived = audio_store._index_derived(p.name for p in target.iterdir())
         for part in done["parts"]:
             audio_store._unlink_derived(target / f"{part}.opus", derived.get(part, ()))
             for ext in ("opus", "json"):
-                (folder / CUT / f"{part}.{ext}").replace(target / f"{part}.{ext}")
+                _put(folder / CUT / f"{part}.{ext}", target / f"{part}.{ext}")
         write_atomic(folder / PLACED, json.dumps(placed, separators=(",", ":")))
     shutil.rmtree(folder / CUT, ignore_errors=True)
     return done["parts"]

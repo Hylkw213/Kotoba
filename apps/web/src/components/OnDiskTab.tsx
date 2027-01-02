@@ -437,7 +437,7 @@ export function OnDiskTab({
         {status(b)}
         <span className="disk-size">{b.doc.away ? "–" : formatBytes(b.doc.audio_bytes)}</span>
         <span className="disk-action">
-          {deletable(b.doc) > 0 && (
+          {(deletable(b.doc) > 0 || b.doc.away) && (
             <IconButton
               size="sm"
               className="disk-delete"
